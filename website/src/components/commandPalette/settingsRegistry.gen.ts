@@ -1238,6 +1238,20 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     }
   },
   {
+    "id": "chat.compact-idle-chats-before-cache-expiry",
+    "label": "Compact Idle Chats Before Cache Expiry",
+    "labelKey": "pages.settings.chatPanel.idle_compaction",
+    "description": "After each reply, a chat's history stays cached for a few minutes to an hour, which keeps your next message cheap. If the chat is at least the minimum context full and stays idle until just before the cache expires, it is summarized once. Your next message then sends the short summary, which costs less than the full history after the cache expires, but keeps less early detail. Each summary costs about one or two replies in that chat, even if you never come back, so it suits long chats you often reopen.",
+    "hint": "How long a chat's history stays cached after a reply depends on the Agent Harness, from 5 minutes to 1 hour. When a dashboard chat is idle for slightly less than that time, it is compacted once, so your next turn sends a summary instead of the full history. This saves credits only on large chats that you come back to. Each idle compaction is an extra model call that can cost about as much as one or two replies in that chat, even if you never return. When the cost of a reply is known, it shows below the reply. If you return just after it starts, you wait for it to finish, up to the Compaction Time Limit plus about 20 seconds (5 minutes by default). The summary loses detail from earlier in the conversation. Only chats whose context is at least Idle Compaction Minimum Context full are compacted. If the Agent Harness has no known cache time, its chats are not compacted.",
+    "tab": "chat",
+    "type": "toggle",
+    "occurrence": 1,
+    "params": {
+      "sub": "advanced"
+    },
+    "configKey": "session.idle_compaction"
+  },
+  {
     "id": "chat.compaction-time-limit-seconds",
     "label": "Compaction Time Limit (seconds)",
     "labelKey": "pages.settings.chatPanel.compaction_wait_budget",
@@ -1505,6 +1519,18 @@ export const SETTINGS_REGISTRY: SettingEntry[] =
     "params": {
       "sub": "sessions"
     }
+  },
+  {
+    "id": "chat.idle-compaction-minimum-context",
+    "label": "Idle Compaction Minimum Context (%)",
+    "labelKey": "pages.settings.chatPanel.idle_compaction_min_context",
+    "tab": "chat",
+    "type": "input",
+    "occurrence": 1,
+    "params": {
+      "sub": "advanced"
+    },
+    "configKey": "session.idle_compaction_min_context_pct"
   },
   {
     "id": "chat.include-subfolder-contents-in-folder-counts",
