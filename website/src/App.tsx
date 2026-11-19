@@ -112,6 +112,7 @@ import { useAppShell } from './shell/appShell'
 import { ShellHeader } from './shell/topbar/shellHeader'
 import { hiddenChromeProps } from './shell/focus/focusChrome'
 import { RelayReconnectingView } from './shell/RelayReconnectingView'
+import { WaitGame } from './components/laundry/WaitGame'
 import { FOCUSABLE, useDialogFocusTrap } from './hooks/useDialogFocusTrap'
 import { ShellNavRail } from './shell/nav/navRail'
 import { NavItem, NavBadge } from './shell/nav/navRow'
@@ -286,9 +287,9 @@ export function UpdateOverlay({ onCancel }: { onCancel: () => void }) {
       tabIndex={-1}
       onKeyDown={isolateOverlayKeys}
       data-relay-pane-overlay=""
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-bg/80 backdrop-blur-xs animate-rise p-safe outline-hidden"
+      className="fixed inset-0 z-[100] flex overflow-y-auto bg-bg/80 backdrop-blur-xs animate-rise p-safe outline-hidden"
     >
-      <div className="bg-card border border-border rounded-xl p-8 max-w-md w-full mx-4 shadow-xl text-center">
+      <div className="m-auto bg-card border border-border rounded-xl p-8 max-w-md w-[calc(100%-2rem)] shadow-xl text-center">
         {/* A terminal step is not in progress, so it does not pulse. */}
         <div className={`text-4xl mb-4 ${isFailed ? 'text-danger' : 'animate-pulse'}`} data-testid="update-overlay-step-icon">{info?.icon || <RefreshCw className="lucide-inline" />}</div>
         <div className="text-lg font-bold text-text-strong mb-2">{i18nT('app.updating_kirocrew')}</div>
@@ -340,9 +341,12 @@ export function UpdateOverlay({ onCancel }: { onCancel: () => void }) {
           // leaving a frozen step list that reads as a hang. On reconnect the
           // restart latch (useWebSocket) reloads this tab, which is what
           // finally clears the overlay.
-          <div className="text-[13px] text-accent flex items-center justify-center gap-1.5" role="status" data-testid="update-reconnecting">
-            <RefreshCw size={13} className="lucide-inline animate-spin" /> {i18nT('app.gateway_restarting_reconnecting')} ({elapsedStr})
-          </div>
+          <>
+            <div className="text-[13px] text-accent flex items-center justify-center gap-1.5" role="status" data-testid="update-reconnecting">
+              <RefreshCw size={13} className="lucide-inline animate-spin" /> {i18nT('app.gateway_restarting_reconnecting')} ({elapsedStr})
+            </div>
+            <WaitGame surface="card" className="mt-4 h-[min(15rem,32dvh)]" />
+          </>
         ) : (
           <div className="text-[13px] text-muted">{i18nT('app.page_will_reconnect_when_ready')}</div>
         )}
