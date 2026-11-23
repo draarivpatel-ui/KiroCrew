@@ -1,5 +1,5 @@
 import type { NavigateFunction } from 'react-router-dom'
-import { useCallback, useState, useRef, useEffect, useMemo, type RefObject, type MutableRefObject, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useState, useRef, useEffect, type RefObject, type MutableRefObject, type Dispatch, type SetStateAction } from 'react'
 import type { UseMessageQuote } from '../../../chat-core/composer/useMessageQuote'
 import { useAppSelector, type AppDispatch } from '../../../store'
 import type { ChatMessage, ChatSlot } from '../../../types'
@@ -96,7 +96,7 @@ interface MessageActionsOptions {
 
 /**
  * Per-message actions and the transcript facts the rows read: edit-and-resend and
- * the Cmd/Ctrl+Up edit request, the search highlight context, user-row content
+ * the Cmd/Ctrl+Up edit request, user-row content
  * rendering, the stream tick and transcript heat, the side panel toggle and the
  * activity-tab bridge, read aloud, and apply plan.
  *
@@ -158,15 +158,6 @@ export function useMessageActions({
   // the slot discards any unconsumed request instead of letting a later,
   // unrelated remount treat it as fresh.
   useEffect(() => { setEditLast(null) }, [activeSlot])
-
-  const searchCtxValue = useMemo(() => ({
-    term: search.term,
-    caseSensitive: search.caseSensitive,
-    currentMessageIdx: search.currentMessageIdx,
-    currentOccurrenceIdx: search.currentOccurrenceIdx,
-    reveal: search.reveal,
-    revealLedger: search.revealLedger,
-  }), [search.term, search.caseSensitive, search.currentMessageIdx, search.currentOccurrenceIdx, search.reveal, search.revealLedger])
 
   const renderUserContentCb = useCallback(
     // The session triple matches what the assistant / note rows hand
@@ -322,7 +313,7 @@ export function useMessageActions({
     return false
   }, [planTaskId, navigate, showActionError])
   return {
-    handleEditResend, editLast, setEditLast, editSeqRef, farmPassRef, handleEditConsumed, searchCtxValue, renderUserContentCb, lastRole, streamTick, transcriptHot, railWidth, winW,
+    handleEditResend, editLast, setEditLast, editSeqRef, farmPassRef, handleEditConsumed, renderUserContentCb, lastRole, streamTick, transcriptHot, railWidth, winW,
     effectiveSidebarWidth, toggleAct, handleSpeak, handleApplyPlan,
   }
 }

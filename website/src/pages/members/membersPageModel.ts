@@ -16,6 +16,7 @@ import { type ProfileTab } from './CrewProfilePanel'
 import { SIDE_PANEL_MIN_W, SIDE_PANEL_RESERVED_W, type SidePanelWithholdable } from '../chat/SidePanel'
 import { CHAT_TRANSCRIPT_VIEWS, VIEW_DATA_SOURCE, type ViewKind } from '../../hooks/usePanelTabs'
 import { loadColumnWidth } from '../../lib/columnWidth'
+import { CREW_HISTORY_SEARCH_TAB_ID } from './useCrewHistorySearchTab'
 
 /** The open member rides the URL (`?member=<name>`) so a reload keeps it
  *  and a link lands on one. Switching members REPLACES the entry — the page
@@ -98,6 +99,9 @@ export const CREW_SESSIONS_TAB_ID = 'crew-sessions'
  * view block; Dashboard and Sessions are host-owned leading tabs. Dashboard is
  * first, so it is the strip's fallback focus. Profile is a sibling surface. */
 export const CREW_PANEL_TAB_IDS: readonly string[] = [CREW_DASHBOARD_TAB_ID, CREW_SESSIONS_TAB_ID]
+/** Every host tab id the strip may focus, for `usePanelTabs`' `leadingIds`, so
+ *  a focus on the search tab is kept while it is open. */
+export const CREW_PANEL_LEADING_IDS: readonly string[] = [...CREW_PANEL_TAB_IDS, CREW_HISTORY_SEARCH_TAB_ID]
 /** Chat-panel views this page withholds from the strip and the + menu
  *  (`SidePanel.hiddenViews`). The unfed half is DERIVED, not enumerated: every
  *  view `VIEW_DATA_SOURCE` classifies as `chat-transcript` (Changes / Issues /

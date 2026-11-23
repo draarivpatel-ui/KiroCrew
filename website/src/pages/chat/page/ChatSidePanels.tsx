@@ -6,20 +6,28 @@ import type { ChatPanelTrackpadSwipe } from './chatTrackpadSwipe'
 import type { ChatPin } from '../../../api/pins'
 import type { ChatNavigationData } from '../../../hooks/useChatNavigation'
 import type { SidePanelDock } from '../../../hooks/useSidePanelDock'
-import type { ChatMessage, ChatSlot } from '../../../types'
+import type { ChatSlot } from '../../../types'
 import type { PullRequestLink } from '../../../utils/pullRequestLinks'
 import { shouldMountSidePanel, isSidePanelHidden, SIDE_PANEL_DOCK_TRANSITION, type SidePanelDockMotion } from '../sidePanelMount'
-import { searchScopeIsLimited } from '../pagination'
 import type { useChatPageResourcesController } from '../useChatPageResourcesController'
-import SearchBar from '../../../components/SearchBar'
-import SearchResultsList from '../../../components/SearchResultsList'
+import type { PreviewActions } from '../../../components/chatHistorySearch/ChatHistoryPreview'
 import SidePanel from '../SidePanel'
 import DetailPanel from '../../../components/DetailPanel'
+import { lazyRetry } from '../../../components/lazyRetry'
 import { i18nT } from '../../../i18n/t'
 import { coversPaneProps } from '../../../hooks/paneVisibility'
 import { useSidePanelHealth } from '../../../hooks/useSidePanelHealth'
 import { useAppDispatch } from '../../../store'
 import { closeActivityPanel } from '../../../store/chatSlice'
+
+// A chunk that fails to load shows its notice in the find pane, with Try Again.
+// No hand-off: the chat composer beside the pane may hold an unsent draft.
+const ChatHistorySearch = lazyRetry(() => import('../../../components/chatHistorySearch/ChatHistorySearch'), {
+  layout: 'page',
+  title: () => i18nT('components.chatHistorySearch.load_failed'),
+  scope: 'chat-history-search',
+  askAgent: false,
+})
 
 interface ChatSidePanelsProps {
   mode?: string
@@ -27,9 +35,6 @@ interface ChatSidePanelsProps {
   connected: boolean
   isMobile: boolean
   activityOpen: boolean
-  cursorIsForActiveSlot: boolean
-  messages: ChatMessage[]
-  slotHasMore: boolean
   insertDashboardReply: (text: string) => void
   addSourceCommentToChat: (text: string) => void
   handleArtifactOpen: (slug: string) => Promise<void>
@@ -63,7 +68,8 @@ interface ChatSidePanelsProps {
   /** Absent where this chat's composer cannot take it (a remote relay archive, Split View, a crew window): no Put in composer button. */
   handlePutPinInComposer?: (messageTs: string, mid?: string) => void
   handleUnpinById: (id: string) => void
-  jumpToSearchResult: (i: number) => void
+  /** Quote and fork for the messages the history search previews. */
+  historyActions: PreviewActions
   activeSlotTitle: string | undefined
   activitySlot: HTMLElement | null
   /** Look the shell's `#activity-bar-slot` up again (sessionsDrawer). */
@@ -97,10 +103,10 @@ const DESK_SLIDE_MOTION = {
  * The panels beside the chat pane: the find pane, the inline side panel (phone overlay or embed width reveal), and the side panel portaled into the shell's activity column.
  */
 export default function ChatSidePanels({
-  mode, activeSlot, connected, isMobile, activityOpen, cursorIsForActiveSlot, messages, slotHasMore, insertDashboardReply, addSourceCommentToChat, handleArtifactOpen, handleFileOpen, handleFileSave,
+  mode, activeSlot, connected, isMobile, activityOpen, insertDashboardReply, addSourceCommentToChat, handleArtifactOpen, handleFileOpen, handleFileSave,
   handleOpenWorkingTreeDiff, hasBrowserTab, hasLiveAppTab, panelIssues, panelSources, dismissSource, reconcileIssueUrl, reconcileSourceUrl, search, selectedIssueUrl, selectedSourceUrl, selectIssueUrl,
   selectSourceUrl, tabsCtl, submitComments, currentSlot, handleAddToContext, sidePanelDock, sidePanelDockAnim, effectiveSidebarWidth, toggleAct, chatNav, chatPins, chatPinsLoading, handleJumpToPin, handlePutPinInComposer,
-  handleUnpinById, jumpToSearchResult, activeSlotTitle, activitySlot, refreshActivitySlot, embedded, chatPaneEl, hasTaskDashboard, sidebarOpen, sideOverlayPanelRef, sideOverlayPhase, sideOverlayX, panelFillWidth, panelMaximized, panelReserve,
+  handleUnpinById, historyActions, activeSlotTitle, activitySlot, refreshActivitySlot, embedded, chatPaneEl, hasTaskDashboard, sidebarOpen, sideOverlayPanelRef, sideOverlayPhase, sideOverlayX, panelFillWidth, panelMaximized, panelReserve,
   pinSummary, trackpad,
 }: ChatSidePanelsProps) {
   const { deskSlide, deskSpacerW, deskPanelWrapRef } = trackpad
@@ -141,10 +147,20 @@ export default function ChatSidePanels({
   // (paneVisibility, #23564), and a bottom-docked panel leaves it on screen.
   return (
     <>
-      {search.isOpen && (
+      {search.isOpen && activeSlot && isMobile && (
+          // On a phone the history search is a full-screen sheet over the chat.
+          <div className="fixed inset-0 z-[60] bg-bg" style={{ paddingTop: 'env(safe-area-inset-top)', paddingBottom: 'env(safe-area-inset-bottom)' }} data-testid="chat-history-sheet">
+            <ChatHistorySearch key={activeSlot} slotKey={activeSlot} onClose={search.close} focusNonce={search.focusNonce} {...historyActions} />
+          </div>
+        )}
+      {search.isOpen && activeSlot && !isMobile && (
+          // The find pane is the chat's history search: it reads the whole
+          // transcript from the server and previews hits in place, so the
+          // transcript never loads or scrolls to one.
           <DetailPanel
             key="search-panel"
-            title={<SearchBar docked term={search.term} setTerm={search.setTerm} matches={search.matches} currentIdx={search.currentIdx} next={search.next} prev={search.prev} close={search.close} caseSensitive={search.caseSensitive} toggleCaseSensitive={search.toggleCaseSensitive} focusNonce={search.focusNonce} goTo={search.goTo} scopeLimited={searchScopeIsLimited({ slotHasMore, cursorIsForActiveSlot })} />}
+            title={i18nT('components.chatHistorySearch.title')}
+            customHeader={<></>}
             onClose={search.close}
             initialWidth={400}
             minWidth={320}
@@ -152,18 +168,13 @@ export default function ChatSidePanels({
             storageKey="mc-search-width"
             noPadding
           >
-            {search.matches.length > 0 ? (
-              <SearchResultsList
-                matches={search.matches}
-                currentIdx={search.currentIdx}
-                messages={messages}
-                term={search.term}
-                caseSensitive={search.caseSensitive}
-                onJump={jumpToSearchResult}
-              />
-            ) : (
-              <div className="px-4 py-3 text-[13px] text-muted">{search.term ? i18nT('pages.chatPage.no_results') : i18nT('pages.chatPage.type_to_search_this_conversation')}</div>
-            )}
+            <ChatHistorySearch
+              key={activeSlot}
+              slotKey={activeSlot}
+              onClose={search.close}
+              focusNonce={search.focusNonce}
+              {...historyActions}
+            />
           </DetailPanel>
         )}
       <AnimatePresence initial={false}>

@@ -91,7 +91,7 @@ function mountMessageActions(activityOpen = false) {
   }
   const hook = renderHook(() => {
     ctl = usePanelTabs(SLOT)
-    const search = useMessageSearch(messages, SLOT)
+    const search = useMessageSearch(SLOT)
     const activityOpen = useAppSelector(s => s.chat.activityOpen)
     useMessageActions({ ...base, tabsCtl: ctl, search, activityOpen })
     return { search, activityOpen }

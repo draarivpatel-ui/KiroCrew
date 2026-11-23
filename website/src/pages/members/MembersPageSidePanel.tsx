@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { type NavigateFunction, type Location, type SetURLSearchParams } from 'react-router-dom'
-import { LayoutDashboard, Route } from 'lucide-react'
+import { LayoutDashboard, Route, Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { type MemberRosterRow } from '../../api/client'
 import { crewDisplayName } from '../../components/AgentSelector'
@@ -55,7 +55,9 @@ import { type ChatSlot } from '../../types'
 import { type MembersPageProfileFlight, type MembersPageProfileState } from './MembersPageProfile'
 import { type MembersPageRosterView } from './MembersPageRoster'
 import { type MembersPageThreadState } from './MembersPageThread'
-import { CREW_DASHBOARD_TAB_ID, CREW_PANEL_TAB_IDS, CREW_SESSIONS_TAB_ID, MEMBERS_UNCONFIRMED_WITHHELD_VIEWS, MEMBERS_WITHHELD_VIEWS, PANEL_GAPS_W, type ProfileCardOpen } from './membersPageModel'
+import { CREW_HISTORY_SEARCH_TAB_ID, useCrewHistorySearchTab } from './useCrewHistorySearchTab'
+import { historySearchHostMarks } from '../../hooks/useMessageSearch'
+import { CREW_DASHBOARD_TAB_ID, CREW_PANEL_LEADING_IDS, CREW_SESSIONS_TAB_ID, MEMBERS_UNCONFIRMED_WITHHELD_VIEWS, MEMBERS_WITHHELD_VIEWS, PANEL_GAPS_W, type ProfileCardOpen } from './membersPageModel'
 import { type MembersPageDrawers } from './useMembersPageDrawers'
 import { type MembersPageLayout } from './useMembersPageLayout'
 import { type MembersPageNavigation } from './useMembersPageNavigation'
@@ -89,7 +91,7 @@ export function useMembersPageSidePanel({
   layout, profileCard, drawers, rosterView, thread, navigate, location, queryClient, activeName, searchParams,
   setSearchParams, profile, setProfile, liveSlots, slotsLoaded, active, activeMemberName,
 }: MembersPageSidePanelStateOptions) {
-  const { winW, beside, setOverlayOpen, setDockedOpen, panelVisible } = layout
+  const { winW, beside, setOverlayOpen, setDockedOpen, panelVisible, isMobile } = layout
   const { openProfile, schedGuardRef, schedAtStakeRef } = profileCard
   const { sidePanelPhase, panelSlides } = drawers
   const { crewmateLabel } = rosterView
@@ -139,7 +141,7 @@ export function useMembersPageSidePanel({
   // and every slot-bound view is withheld (`hiddenViews` below); the Crew
   // summary needs no slot and stays.
   const panelTabDescriptors = usePanelTabDescriptors()
-  const tabsCtl = usePanelTabs(activeSlot || null, panelTabDescriptors, { leadingIds: CREW_PANEL_TAB_IDS })
+  const tabsCtl = usePanelTabs(activeSlot || null, panelTabDescriptors, { leadingIds: CREW_PANEL_LEADING_IDS })
   // The member slot's project directory (the WS slots frame carries it) roots
   // the Files tab and is the cwd a Terminal tab spawns in. Only a record from
   // the CURRENT snapshot counts: a reconnect drops `slotsLoaded` but keeps the
@@ -347,6 +349,10 @@ export function useMembersPageSidePanel({
   const [shownTabId, setShownTabId] = useState<string | null>(null)
   const activeTabId = shownTabId ?? tabsCtl.activeId
   const dashboardVisible = panelVisible && activeTabId === CREW_DASHBOARD_TAB_ID
+  const historySearch = useCrewHistorySearchTab({
+    activeTabId, setActive: tabsCtl.setActive, fallbackTabId: CREW_DASHBOARD_TAB_ID, isMobile, beside, setDockedOpen, setOverlayOpen, closeReplyThread,
+    panelShown: panelVisible && !(threadsOn && openThreadMid),
+  })
   const [dashboardVisitedFor, setDashboardVisitedFor] = useState<string | null>(null)
   useEffect(() => {
     // Once the Dashboard has been on screen for this crewmate its body stays
@@ -537,6 +543,7 @@ export function useMembersPageSidePanel({
     openSessionGuarded, drivingSessions, openPanelSession, setOpenPanelSession, openSessionInPanel, slotsLoaded,
     panelSessionFocused, setPanelSessionFocused,
     dashboardPreviewLink, focusPanelTab, leaveDashboardPreview, requestCloseOverlay, activeTabId,
+    ...historySearch,
   }
 }
 
@@ -577,7 +584,7 @@ export function MembersPageSidePanel({
     closeReplyThread, setShownTabId, dashboardVisitedFor, closeOverlay, sidePanelOnScreen, sidePanelHiddenNow,
     openFile, openWorkingTreeDiff, saveFile, submitComments, dashboardPreviewLink, leaveDashboardPreview,
     requestCloseOverlay, drivingSessions, openPanelSession, setOpenPanelSession, openSessionGuarded, slotsLoaded,
-    setPanelSessionFocused,
+    setPanelSessionFocused, historySearchOpen, historySearchOnScreen, setHistorySearchHost,
   } = sidePanel
   const { reduceMotion } = profileFlight
   const { openArtifactInPanel } = navigation
@@ -675,6 +682,16 @@ export function MembersPageSidePanel({
         />
       ),
     },
+    // The chat's history search, only while it is open. The bot's ChatPane
+    // owns it and draws it into this body; kept mounted so a switch to another
+    // tab and back keeps the query and the preview.
+    ...(historySearchOpen ? [{
+      id: CREW_HISTORY_SEARCH_TAB_ID,
+      title: t('components.chatHistorySearch.title'),
+      icon: <Search className="lucide-inline" aria-hidden="true" />,
+      keepMounted: true,
+      render: () => <div ref={setHistorySearchHost} {...historySearchHostMarks(historySearchOnScreen)} className="h-full min-h-0 flex flex-col" data-testid="member-history-search-tab" />,
+    }] : []),
   ]
   // Everything both placements share. Two different keys do two
   // different jobs here. `slot` is the IDENTITY of the panel's bodies —

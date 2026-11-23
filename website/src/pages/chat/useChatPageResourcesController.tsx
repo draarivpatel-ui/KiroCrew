@@ -174,8 +174,9 @@ export function useChatPageResourcesController({
   // Find/search pane state. Declared above handleFileOpen / handleOpenDiff so
   // those handlers can call search.close() directly when opening a dock panel
   // (the right-hand dock is a single slot and the file/diff panes are
-  // render-gated behind !search.isOpen).
-  const search = useMessageSearch(messages, activeSlot)
+  // render-gated behind !search.isOpen). With no chat open there is nothing to
+  // search and the pane cannot render, so ⌘F falls through to the browser.
+  const search = useMessageSearch(activeSlot, !!activeSlot)
   const sourceLinkIndex = useRef(new PullRequestLinkIndex())
   // Self-managed GitLab hosts the operator authorized (config-only, read-only
   // here). Without them a pasted self-hosted MR link is not a Changes source.

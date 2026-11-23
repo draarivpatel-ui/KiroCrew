@@ -5,7 +5,7 @@
  * links, the send wire, and the composer autocomplete read.
  */
 
-import type { ChatSlot, ChatSlotDetailResponse, CrewPause, CrewTimeline, CrewWorker, CrewWorkerRecap, SideSnapshot } from '../../types'
+import type { ChatMessage, ChatSlot, ChatSlotDetailResponse, CrewPause, CrewTimeline, CrewWorker, CrewWorkerRecap, SideSnapshot } from '../../types'
 import type { SessionSummary } from '../../types/sessionSummary'
 import type { DynamicDashboardCard } from '../../types/dynamicDashboard'
 import { getStoredConsent } from '../../utils/themeConsent'
@@ -20,6 +20,52 @@ import { activeLocale } from '../../i18n/format'
 import { ApiError } from '../apiError'
 import { isEmbedCursor, mergeEmbedRead } from '../../app-sdk/embedIncrementalRead'
 import type { ClientTransport } from './transport'
+
+/** `GET /api/chat/slots/{slot}/history/search`: `files` keeps messages with an
+ *  attached file, `images` those showing an image, `links` those with a web link. */
+export type ChatHistoryKind = '' | 'files' | 'images' | 'links'
+
+export interface ChatHistorySearchParams {
+  q?: string
+  kind?: ChatHistoryKind
+  /** Epoch seconds; `until` is exclusive. */
+  since?: number
+  until?: number
+  /** Resume below this row index: a previous reply's `next_before`. */
+  before?: number
+}
+
+export interface ChatHistoryHit {
+  /** The row's place in the transcript, which `chatHistoryAround` reads by. */
+  index: number
+  role: 'user' | 'assistant'
+  ts?: string
+  mid?: string
+  snippet: string
+  /** Attached files that are not pictures. */
+  file_count?: number
+  link_count?: number
+  /** Pictures: attached image files and images the message shows. */
+  image_count?: number
+  /** Local paths of the first few pictures, for thumbnails. */
+  images?: string[]
+}
+
+export interface ChatHistorySearchResponse {
+  hits: ChatHistoryHit[]
+  /** Where the next step resumes; null when nothing older is left. */
+  next_before: number | null
+  total: number
+}
+
+export interface ChatHistoryAroundResponse {
+  messages: ChatMessage[]
+  start: number
+  end: number
+  total: number
+  /** False at the first row or at the chat's display floor. */
+  has_earlier: boolean
+}
 
 /** Shared Crew first-submit-wins fields of one send (see `api/sendRace.ts`). */
 export interface SendRaceFields {
@@ -137,6 +183,22 @@ export function createChatEndpoints({ post, put, del, patch, j, jAccepted, jfetc
       fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/summary', {
         method: 'POST',
       }).then(j) as Promise<SessionSummary>,
+    /** One step of the chat's history search window: hits newest first from
+     *  `before` down. Never touches the chat's loaded window. */
+    chatHistorySearch: (slot: string, params: ChatHistorySearchParams, signal?: AbortSignal) => {
+      const qs = new URLSearchParams()
+      if (params.q) qs.set('q', params.q)
+      if (params.kind) qs.set('kind', params.kind)
+      if (params.since !== undefined) qs.set('since', String(params.since))
+      if (params.until !== undefined) qs.set('until', String(params.until))
+      if (params.before !== undefined) qs.set('before', String(params.before))
+      return fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/history/search?' + qs, signal ? { signal } : undefined)
+        .then(j) as Promise<ChatHistorySearchResponse>
+    },
+    /** Rows `[start, end)`, or a range centred on `mid` at its current position. */
+    chatHistoryAround: (slot: string, start: number, end: number, signal?: AbortSignal, mid?: string) =>
+      fetch('/api/chat/slots/' + encodeURIComponent(slot) + '/history/around?start=' + start + '&end=' + end + (mid ? '&mid=' + encodeURIComponent(mid) : ''), signal ? { signal } : undefined)
+        .then(j) as Promise<ChatHistoryAroundResponse>,
   }
 
   const slotList = {

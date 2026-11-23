@@ -92,7 +92,6 @@ import { isComposerSendHeld, useComposerSendHeld } from '../utils/composerSendHo
 
 import JumpRevealContext from '../hooks/JumpRevealContext'
 import { useJumpMark } from './chat/page/jumpMark'
-import SearchHighlightContext from '../hooks/SearchHighlightContext'
 import { useChatProjectDir } from '../components/sessionEnvironmentHooks'
 import { loadChatConfig, CONTENT_WIDTH, type ChatConfig } from './chat/ChatSettings'
 import { scaleContentWidth } from './chat/contentWidth'
@@ -653,6 +652,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   } = usePageFlags({
     activeSlot, messages, splitMode, fileDrafts, saveDrafts, prevSlot, activeSlotRef, composerSlotRef, pendingFilesRef, setPendingFiles,
   })
+  const pageOwnsComposer = !(activeSlotRemoteBound || (splitMode && splitFeatureEnabled) || crewWindow)
   const {
     refusedPress, setRefusedPress, showRefusedPress,
   } = useRefusedPress()
@@ -927,7 +927,7 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     activeSlot, boundStore, connected, dispatch, showActionError,
   })
   const {
-    handleEditResend, editLast, setEditLast, editSeqRef, farmPassRef, handleEditConsumed, searchCtxValue, renderUserContentCb, lastRole, streamTick, transcriptHot, railWidth, winW,
+    handleEditResend, editLast, setEditLast, editSeqRef, farmPassRef, handleEditConsumed, renderUserContentCb, lastRole, streamTick, transcriptHot, railWidth, winW,
     effectiveSidebarWidth, toggleAct, handleSpeak, handleApplyPlan,
   } = useMessageActions({
     dispatch, navigate, filteredSlotsRef, connected, activeSlot, messages, messagesRef, slotRunning, activityOpen, activeSlotRef, activeSlotRemoteBound, showActionError, handleFileOpen, handleFolderOpen, handleArtifactOpen, search,
@@ -944,16 +944,6 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
   // landed page waits to render: in that window a loaded message can have no
   // row yet, and the jumps wait for the rows instead of giving the message up.
   const rowsTrailList = renderedTranscript.messages !== messages
-  // The find's indices point into the live list. A row knows it holds the
-  // current match by comparing its own index with the match's, so the rows get
-  // the index of the match's message in their own list. A message the store
-  // replaced in that window marks no row until the rows catch up.
-  const rowsSearchCtx = useMemo(() => {
-    const live = searchCtxValue.currentMessageIdx
-    if (live < 0 || !rowsTrailList) return searchCtxValue
-    const match = messages[live]
-    return { ...searchCtxValue, currentMessageIdx: match ? renderedTranscript.messages.indexOf(match) : -1 }
-  }, [searchCtxValue, messages, renderedTranscript.messages, rowsTrailList])
 
   // Pinned prompt: keep the enablement ref in sync (updatePinnedPrompt is declared
   // above chatConfig and reads it through a ref), and recompute after the list
@@ -1053,16 +1043,12 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     isWelcomeState, activeSlotRemoteBound, scrollerRef, search, navToDisplayIndex, navToMessage, pinnedJumpChrome, scrollToPinnedPrompt, markStep, markJump, splitFeatureEnabled, regenerating, setEditLast, editSeqRef,
     renderedDisplayItems, renderedTranscript, rowsTrailList, insertIntoComposer: insertDashboardReply,
   })
-  // Search steps and clicks, the approval bar's "Show in chat", and ?msg= deep links.
-  const { jumpToSearchResult } = useTranscriptJumps({
-    search,
+  // The approval bar's "Show in chat", ?msg= deep links and Search all chats.
+  useTranscriptJumps({
     messages,
-    messagesRef,
     messageToDisplayIdx,
-    rowsTrailList,
     navToMessage,
     rowOfMessage,
-    scrollerRef,
     activeSlot,
     cursorIsForActiveSlot,
     slotHasMore,
@@ -1073,6 +1059,17 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
     markJump,
     handleJumpToPinnedMessage,
   })
+  // Quote and fork on the messages the find pane's history search previews,
+  // offered where the transcript's own rows offer them.
+  const closeHistorySearch = search.close
+  const historyActions = useMemo(() => ({
+    onQuoteMessage: activeSlot && pageOwnsComposer ? messageQuote.quoteMessage : undefined,
+    onForkMessage: embedded && !popout ? undefined : async (mid: string) => {
+      const opened = await handleFork(0, mid)
+      if (!opened) closeHistorySearch()
+      return opened
+    },
+  }), [activeSlot, pageOwnsComposer, messageQuote.quoteMessage, embedded, popout, handleFork, closeHistorySearch])
   const {
     activeSlotTitle, renderMessage, renderTurnItem, renderFarmItem,
   } = useTranscriptRendering({
@@ -1261,7 +1258,6 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
             closedElsewhere={!!ownChatClosedElsewhere} inPopout={!!popout}
           />
         ) : (
-          <SearchHighlightContext.Provider value={rowsSearchCtx}>
           <JumpRevealContext.Provider value={jumpReveal}>
           <div className="relative flex flex-col flex-1 min-h-0" {...dropTargetProps}>
             <ChatTitleOverlay
@@ -1354,18 +1350,17 @@ export default function ChatPage({ mode, embedded, embedMode, popout, noUrlSync 
             />
           </div>
           </JumpRevealContext.Provider>
-          </SearchHighlightContext.Provider>
         )}
       </div>
       )}
       <ChatSidePanels
-        mode={mode} activeSlot={activeSlot} connected={connected} isMobile={isMobile} activityOpen={activityOpen} cursorIsForActiveSlot={cursorIsForActiveSlot} messages={messages}
-        slotHasMore={slotHasMore} insertDashboardReply={insertDashboardReply} addSourceCommentToChat={addSourceCommentToChat} handleArtifactOpen={handleArtifactOpen} handleFileOpen={handleFileOpen}
+        mode={mode} activeSlot={activeSlot} connected={connected} isMobile={isMobile} activityOpen={activityOpen}
+        insertDashboardReply={insertDashboardReply} addSourceCommentToChat={addSourceCommentToChat} handleArtifactOpen={handleArtifactOpen} handleFileOpen={handleFileOpen}
         handleFileSave={handleFileSave} handleOpenWorkingTreeDiff={handleOpenWorkingTreeDiff} hasBrowserTab={hasBrowserTab} hasLiveAppTab={hasLiveAppTab} panelIssues={panelIssues}
         panelSources={panelSources} dismissSource={dismissSource} reconcileIssueUrl={reconcileIssueUrl} reconcileSourceUrl={reconcileSourceUrl} search={search} selectedIssueUrl={selectedIssueUrl}
         selectedSourceUrl={selectedSourceUrl} selectIssueUrl={selectIssueUrl} selectSourceUrl={selectSourceUrl} tabsCtl={tabsCtl} submitComments={submitComments} currentSlot={currentSlot}
         handleAddToContext={handleAddToContext} sidePanelDock={sidePanelDock} sidePanelDockAnim={sidePanelDockAnim} effectiveSidebarWidth={effectiveSidebarWidth} toggleAct={toggleAct}
-        chatNav={chatNav} chatPins={chatPins} chatPinsLoading={chatPinsLoading} handleJumpToPin={handleJumpToPin} handlePutPinInComposer={activeSlotRemoteBound || (splitMode && splitFeatureEnabled) || crewWindow ? undefined : handlePutPinInComposer} handleUnpinById={handleUnpinById} jumpToSearchResult={jumpToSearchResult}
+        chatNav={chatNav} chatPins={chatPins} chatPinsLoading={chatPinsLoading} handleJumpToPin={handleJumpToPin} handlePutPinInComposer={pageOwnsComposer ? handlePutPinInComposer : undefined} handleUnpinById={handleUnpinById} historyActions={historyActions}
         activeSlotTitle={activeSlotTitle} activitySlot={activitySlot} refreshActivitySlot={refreshActivitySlot} embedded={!!embedded || !!popout} chatPaneEl={chatPaneEl} hasTaskDashboard={hasTaskDashboard} sidebarOpen={sidebarOpen} sideOverlayPanelRef={sideOverlayPanelRef}
         sideOverlayPhase={sideOverlayPhase} sideOverlayX={sideOverlayX} panelFillWidth={panelFillWidth} panelMaximized={panelMaximized} panelReserve={panelReserve}
         pinSummary={sidePanelPinSummary} trackpad={panelTrackpad}

@@ -1139,7 +1139,12 @@ export function MembersPageThreadColumn({
                         pushToTalk={threadView.chatUncovered && !sidePanel.panelSessionFocused}
                         // ⌘F / Ctrl+F: Find in chat, on the same terms as the
                         // dictation key above (#39585).
-                        findInChat={threadView.chatUncovered && !sidePanel.panelSessionFocused}
+                        // An open search lives in the side panel, so the panel's
+                        // overlay covering the chat keeps it open.
+                        findInChat={(threadView.chatUncovered || sidePanel.historySearchOpen) && !sidePanel.panelSessionFocused}
+                        // The search opens as the side panel's Search tab.
+                        historySearchHost={sidePanel.historySearchHost}
+                        onHistorySearchOpenChange={sidePanel.onHistorySearchOpenChange}
                         // The failure notice above owns the verdict on this thread
                         // while a repair has failed; the pane's own "Session
                         // ready" would contradict it one line down.

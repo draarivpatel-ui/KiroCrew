@@ -68,6 +68,13 @@ export interface ChatPaneProps {
    *  sets it (a Bot's chat on the Bots page): the key listens on the whole
    *  document, and the Sessions chat answers it itself. False closes the bar. */
   findInChat?: boolean
+  /** Off a phone, the element the history search draws into: the host's side
+   *  panel tab, so the search never covers this transcript. On a phone the
+   *  search is a full-screen sheet and this is not read. */
+  historySearchHost?: HTMLElement | null
+  /** Told when the history search opens (again on each ⌘F while open) and
+   *  closes, so the host can show the tab `historySearchHost` lives in. */
+  onHistorySearchOpenChange?: (open: boolean) => void
   /** Suppress the "Session ready. Type a message to start." hint on an empty
    *  transcript. A host that is showing its own verdict about this thread
    *  above the pane (the Members page's "Couldn't reconnect" notice) sets it,

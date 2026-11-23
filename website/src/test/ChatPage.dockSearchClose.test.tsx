@@ -57,8 +57,8 @@ vi.mock('../components/DiffPanel', async () => {
 
 // Everything else ChatPage pulls in that is irrelevant to dock/search wiring.
 // NOTE: useMessageSearch is intentionally NOT
-// mocked — the test exercises the real hook. DetailPanel + SearchBar are also
-// real so the find pane and diff pane actually mount/unmount.
+// mocked — the test exercises the real hook. DetailPanel + the history search
+// are also real so the find pane and diff pane actually mount/unmount.
 vi.mock('react-virtuoso', () => ({ Virtuoso: () => null }))
 // The real message list uses a custom virtualizer (useVirtualChat) driven by
 // IntersectionObserver + height measurement, neither of which works in jsdom,
@@ -90,9 +90,6 @@ vi.mock('../hooks/virtualizer/useVirtualChat', () => ({
   },
 }))
 vi.mock('../pages/ChatSidebar', () => ({ default: () => null, SIDEBAR_MIN: 200, SIDEBAR_MAX: 500 }))
-// SearchResultsList is left REAL: SearchBar imports SEARCH_LISTBOX_ID /
-// searchOptionId from it, and the list body only renders when there are
-// matches (empty term → placeholder), so it stays out of the way.
 vi.mock('../components/ChatInput', () => ({ default: () => null }))
 vi.mock('../components/WelcomeView', () => ({ default: () => null }))
 vi.mock('../components/MarkdownRenderer', () => ({ default: () => null }))
@@ -222,7 +219,7 @@ const seedMessage = (store: ReturnType<typeof createTestStore>) => {
   })
 }
 
-const FIND_PLACEHOLDER = 'Find in chat…'
+const FIND_PLACEHOLDER = 'Search'
 const openFind = () => {
   act(() => {
     fireEvent.keyDown(document, { key: 'f', ctrlKey: true })
