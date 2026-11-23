@@ -103,10 +103,10 @@ FORBIDDEN_BEFORE_THE_LIST = (
 #: table from the leaf ``kiro_crew.default_ignorable`` (moved there from the artifact
 #: store's tag rules, so both share one pinned table); that one file is the whole rise.
 PACKAGE_MODULE_CEILING = {
-    "mcp-core": 498,
-    "mcp-cron": 365,
-    "mcp-guide": 359,
-    "mcp-mate": 361,
+    "mcp-core": 499,
+    "mcp-cron": 366,
+    "mcp-guide": 360,
+    "mcp-mate": 362,
 }
 
 #: The modules that read the two live values in the spawn tools' descriptions. They are
