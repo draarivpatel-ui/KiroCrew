@@ -957,6 +957,10 @@ native-crew auto-approve rung (`hooks.auto_approve_subagent_tools` while a crew 
 is open, `tool_approval.py`) skips the claude backend, because a claude request does
 not name the session that sent it, and the rung cannot tell the parent's request
 from a child's. Every request takes the gate it takes with no child running.
+On the backends it does serve, the rung grants only a request the transport marks as
+a child's (its own `sub_session_id`, or `native_child_call` with a tool-call id, on a
+transport whose `child_calls_marked` is true), so the parent's own call takes the
+gates below; and it fires PreToolUse first when no gate above has, so a BLOCKED holds.
 Contract tests: `test_claude_native_subagent_cards.py`.
 
 A Stop on a child's card (`DELETE /api/spawn/native:<child sessionId>`) stops that
