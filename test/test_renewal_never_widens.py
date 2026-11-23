@@ -1,0 +1,287 @@
+"""A renewed session never holds more than the credential that opened it.
+
+An app token exchanged through ``?token=`` gets no refresh chain, so a rotation cannot
+turn it into a session without its ``app`` claim. A rotation carries every bounding
+claim its chain has onto both halves of the new pair. A link, the sessions it opened,
+their rotations and the child links they lend a phone share one credential family,
+which ``revoke_credential_family`` (``kirocrew logout --link``) ends together without
+touching any other session. ``kirocrew token --ttl`` below the default asks for a link
+whose TTL is a ceiling: that half lives in ``test_cli_token.py``.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import make_mocked_request
+from dashboard_handlers_core_coverage_helpers import fake_sel_fixture  # noqa: F401
+from dashboard_handlers_core_coverage_helpers import _req
+from token_auth_helpers import (  # noqa: F401 -- the autouse fixture registers by import
+    _make_request,
+    _ok_handler,
+    clear_nonces,
+)
+
+from kiro_crew.dashboard import refresh_tokens as rt
+from kiro_crew.dashboard.boot_id import current_boot_id
+from kiro_crew.dashboard.handlers import auth_refresh as h
+from kiro_crew.dashboard.handlers import core as core_mod
+from kiro_crew.dashboard.handlers._shared_access import _caller_bounds
+from kiro_crew.dashboard.refresh_tokens import (
+    REFRESH_COOKIE_PREFIX,
+    RefreshStateManager,
+    generate_refresh_token,
+    refresh_cookie_name,
+    validate_refresh_token,
+)
+from kiro_crew.dashboard.token_auth import (
+    MAX_SESSION_TTL_SECS,
+    _b64url_decode,
+    generate_token,
+    token_auth_middleware,
+    validate_token,
+)
+
+PORT = "5476"
+
+
+def revoke_credential_family(token: str) -> bool:
+    # Imported per call, so on a tree without it each test fails on its own.
+    from kiro_crew.dashboard.token_auth_tokens import revoke_credential_family as revoke
+
+    return revoke(token)
+
+
+@pytest.fixture(autouse=True)
+def refresh_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RefreshStateManager:
+    """A refresh store of this test's own, and a clean refresh rate limiter."""
+    mgr = RefreshStateManager(state_path=tmp_path / "refresh_chains.json")
+    monkeypatch.setattr(rt, "_state_singleton", mgr)
+    monkeypatch.setattr(h, "_refresh_rate_buckets", {})
+    monkeypatch.setattr(h, "_refresh_rate_last_sweep", float("-inf"))
+    return mgr
+
+
+def _claims(token: str) -> dict:
+    return json.loads(_b64url_decode(token.split(".", 1)[0]))
+
+
+def _live_refresh_cookies(resp: web.StreamResponse) -> list[str]:
+    return [
+        name
+        for name in resp.cookies
+        if name.startswith(REFRESH_COOKIE_PREFIX) and int(resp.cookies[name]["max-age"] or 0) > 0
+    ]
+
+
+async def _exchange(link: str, remote: str = "10.0.0.7") -> tuple[str, str]:
+    """Open *link* as ``?token=``; return the access and refresh cookies it set."""
+    resp = await token_auth_middleware()(
+        _make_request(query={"token": link}, remote=remote), _ok_handler
+    )
+    assert resp.status == 200
+    refresh = resp.cookies.get(refresh_cookie_name(PORT))
+    return resp.cookies[f"mc_token_{PORT}"].value, refresh.value if refresh else ""
+
+
+async def _rotate(refresh_token: str) -> tuple[str, str]:
+    """POST ``/api/auth/refresh`` with *refresh_token*; return the rotated pair."""
+    app = web.Application()
+    app["port"] = int(PORT)
+    app["allowed_origins"] = {f"http://localhost:{PORT}"}
+    transport = MagicMock()
+    transport.get_extra_info = lambda key, default=None: (
+        ("203.0.113.9", 44444) if key == "peername" else default
+    )
+    request = make_mocked_request(
+        "POST",
+        "/api/auth/refresh",
+        headers={
+            "Host": f"localhost:{PORT}",
+            "Cookie": f"{refresh_cookie_name(PORT)}={refresh_token}",
+        },
+        app=app,
+        transport=transport,
+    )
+    resp = await h.api_auth_refresh(request)
+    assert resp.status == 200, resp.text
+    return resp.cookies[f"mc_token_{PORT}"].value, resp.cookies[refresh_cookie_name(PORT)].value
+
+
+# -- an app credential is never renewed into a plain session --------------------------
+
+
+@pytest.mark.asyncio
+async def test_an_app_token_exchange_gets_a_session_but_no_refresh_chain(monkeypatch) -> None:
+    import kiro_crew.dashboard.token_auth as _ta
+
+    monkeypatch.setattr(_ta, "_app_api_allowlist", lambda name: ())
+    token = generate_token("file-explorer", ttl_seconds=300, app="file-explorer")
+    resp = await token_auth_middleware()(
+        _make_request(path="/apps/file-explorer/api/list", query={"token": token}), _ok_handler
+    )
+    assert resp.status == 200
+    assert _claims(resp.cookies[f"mc_token_{PORT}"].value)["app"] == "file-explorer"
+    assert _live_refresh_cookies(resp) == []
+
+
+@pytest.mark.asyncio
+async def test_an_app_exchange_leaves_a_refresh_cookie_it_did_not_mint_alone(
+    monkeypatch,
+) -> None:
+    """Unlike ``no_refresh``, an app session does not sign the browser's own chain out."""
+    import kiro_crew.dashboard.token_auth as _ta
+
+    monkeypatch.setattr(_ta, "_app_api_allowlist", lambda name: ())
+    token = generate_token("file-explorer", ttl_seconds=300, app="file-explorer")
+    resp = await token_auth_middleware()(
+        _make_request(
+            path="/apps/file-explorer/api/list",
+            query={"token": token},
+            cookies={refresh_cookie_name(PORT): "the-owners-chain"},
+        ),
+        _ok_handler,
+    )
+    assert resp.status == 200
+    assert refresh_cookie_name(PORT) not in resp.cookies
+
+
+# -- a rotation keeps every bound its chain carries -----------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_rotation_carries_every_bound_onto_both_halves() -> None:
+    refresh, _chain, _jti, _exp = generate_refresh_token(
+        "owner", boot=current_boot_id(), owner_mint=True, family="link-nonce-1"
+    )
+    access, rotated = await _rotate(refresh)
+    for token in (access, rotated):
+        claims = _claims(token)
+        assert claims["boot"] == current_boot_id()
+        assert claims["owner_mint"] == "1"
+        assert claims["family"] == "link-nonce-1"
+        assert "app" not in claims
+    assert _claims(access)["session_exp"] - _claims(access)["iat"] <= MAX_SESSION_TTL_SECS
+
+
+# -- one revocation ends a link's whole credential family -----------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_exchange_stamps_the_link_family_on_the_session_and_its_chain() -> None:
+    link = generate_token("owner", ttl_seconds=3600)
+    access, refresh = await _exchange(link)
+    nonce = _claims(link)["nonce"]
+    assert _claims(access)["family"] == nonce
+    assert _claims(refresh)["family"] == nonce
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_link_ends_it_its_sessions_and_their_refresh_chains() -> None:
+    link = generate_token("owner", ttl_seconds=3600)
+    access, refresh = await _exchange(link)
+    rotated_access, rotated_refresh = await _rotate(refresh)
+    other_access, other_refresh = await _exchange(generate_token("owner", ttl_seconds=3600))
+
+    assert revoke_credential_family(link) is True
+
+    assert validate_token(link)[0] is False
+    for session in (access, rotated_access):
+        assert validate_token(session, use_session_exp=True)[:3] == (False, "", "session revoked")
+    assert validate_refresh_token(rotated_refresh)[2] == "session revoked"
+    # Another link's family is untouched.
+    assert validate_token(other_access, use_session_exp=True)[0] is True
+    assert validate_refresh_token(other_refresh)[0] is True
+
+
+@pytest.mark.asyncio
+async def test_a_child_link_a_session_lends_joins_its_family() -> None:
+    link = generate_token("owner", ttl_seconds=3600)
+    access, _refresh = await _exchange(link)
+    carried, ttl = _caller_bounds(SimpleNamespace(get={"auth_token": access}.get))
+    child = generate_token("owner", ttl_seconds=ttl, extra=carried)
+    assert validate_token(child)[0] is True
+
+    revoke_credential_family(link)
+
+    assert validate_token(child)[0] is False
+
+
+def test_a_forged_or_foreign_token_revokes_nothing() -> None:
+    link = generate_token("owner", ttl_seconds=3600)
+    assert revoke_credential_family(link + "x") is False
+    assert revoke_credential_family("not-a-token") is False
+    assert validate_token(link)[0] is True
+
+
+@pytest.mark.asyncio
+async def test_logout_with_a_link_ends_that_family_only(monkeypatch, fake_sel) -> None:
+    monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
+    revoke_all = AsyncMock()
+    monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
+    link = generate_token("owner", ttl_seconds=3600)
+    access, _refresh = await _exchange(link)
+    other_access, _ = await _exchange(generate_token("owner", ttl_seconds=3600))
+
+    request = _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+    request.can_read_body = True
+
+    async def _body() -> dict:
+        return {"link": f"http://127.0.0.1:{PORT}/?token={link}"}
+
+    request.json = _body
+    resp = await core_mod.api_logout(request)
+
+    assert (resp.status, json.loads(resp.body)) == (200, {"ok": True})
+    revoke_all.assert_not_called()
+    assert validate_token(access, use_session_exp=True)[0] is False
+    assert validate_token(other_access, use_session_exp=True)[0] is True
+
+
+@pytest.mark.asyncio
+async def test_logout_refuses_a_link_this_gateway_did_not_sign(monkeypatch, fake_sel) -> None:
+    monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
+    request = _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+    request.can_read_body = True
+
+    async def _body() -> dict:
+        return {"link": "forged.token"}
+
+    request.json = _body
+    resp = await core_mod.api_logout(request)
+    assert (resp.status, json.loads(resp.body)["code"]) == (400, "invalid_link")
+
+
+# -- a caller can ask /api/token/local for a link whose TTL is a ceiling ---------------
+
+
+@pytest.mark.asyncio
+async def test_token_local_no_refresh_mints_a_link_that_gets_no_refresh_chain(
+    monkeypatch, fake_sel
+) -> None:
+    from kiro_crew import member_memory_auth as auth
+
+    monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
+    monkeypatch.setattr(auth, "_request_peer_pid", lambda _request: 4242)
+    monkeypatch.setattr(auth.platform_compat, "get_process_start_id", lambda pid: "synthetic-start")
+    monkeypatch.setattr(auth, "_verified_host_process", lambda pid: pid == 4242)
+    monkeypatch.setattr(auth, "_gateway_spawned_app_backend", lambda _pid: None)
+    resp = await core_mod.api_token_local(
+        _req(
+            app={"local_secret": "right", "state": SimpleNamespace(owner_id="owner-1")},
+            headers={"X-Local-Secret": "right"},
+            query={"ttl": "10m", "no_refresh": "1"},
+        )
+    )
+    link = json.loads(resp.body)["token"]
+    assert _claims(link)["no_refresh"] == "1"
+    resp = await token_auth_middleware()(
+        _make_request(query={"token": link}, remote="10.0.0.8"), _ok_handler
+    )
+    assert resp.status == 200
+    assert _live_refresh_cookies(resp) == []

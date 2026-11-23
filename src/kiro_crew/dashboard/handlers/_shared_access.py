@@ -20,9 +20,11 @@ from typing import TYPE_CHECKING, Callable
 from aiohttp import web
 
 from kiro_crew.dashboard.token_auth import (
+    FAMILY_CLAIM,
     MAX_SESSION_TTL_SECS,
     _b64url_decode,
     required_peer_key_unverified,
+    token_family,
 )
 
 if TYPE_CHECKING:
@@ -248,6 +250,11 @@ def _caller_bounds(request: web.Request) -> tuple[dict[str, str], int]:
             carried["no_refresh"] = "1"
         if str(data.get("owner_mint", "")) == "1":
             carried["owner_mint"] = "1"
+        # The child joins the caller's credential family, so revoking the link the
+        # caller came from also ends the device it lent a session to.
+        family = token_family(data)
+        if family:
+            carried[FAMILY_CLAIM] = family
         if str(data.get("require_peer", "")) == "1":
             carried["require_peer"] = "1"
             # Middleware refuses a claimless require_peer cookie, so the

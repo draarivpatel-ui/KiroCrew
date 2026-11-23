@@ -36,7 +36,7 @@ from kiro_crew.dashboard.tailnet import (
     policy_off,
     tailnet_origin,
 )
-from kiro_crew.dashboard.token_auth import parse_duration
+from kiro_crew.dashboard.token_auth import MAX_SESSION_TTL_SECS, parse_duration
 from kiro_crew.loopback_http import loopback_urlopen
 from kiro_crew.port_resolution import resolve_client_port
 from kiro_crew.preflight import run_preflight_checks
@@ -199,6 +199,10 @@ def _token(args: argparse.Namespace) -> None:
     # send gate is needed here; the live connected-peer verdict is the single
     # authority.
     url = f"http://{_CLI_LOOPBACK}:{port}/api/token/local?ttl={args.ttl}" + _embed_query(args)
+    if ttl < MAX_SESSION_TTL_SECS:
+        # A TTL shorter than the default is the lifetime the operator asked for, so
+        # the session it opens must not renew past it.
+        url += "&no_refresh=1"
     bearer = bool(getattr(args, "bearer", False))
     if bearer:
         url += "&kind=session"
@@ -366,8 +370,12 @@ def _emit_session_urls(port: int, token: str) -> None:
             )
 
 
-def _logout(port: int) -> None:
-    """Revoke all dashboard sessions by calling the gateway's /api/logout endpoint."""
+def _logout(port: int, link: str = "") -> None:
+    """Revoke dashboard sessions by calling the gateway's /api/logout endpoint.
+
+    With *link* (a dashboard link or its bare token) only that link's credential
+    family ends: the link, every session it opened, and their refresh chains.
+    """
     # /api/logout acts on owner authority, so the secret must reach only this
     # install's own gateway. The authoritative proof is bound to the live
     # connection in _owner_verified_secret_urlopen (_connected_peer_verdict on
@@ -385,7 +393,7 @@ def _logout(port: int) -> None:
         url,
         method="POST",
         headers={"X-Local-Secret": secret, "Content-Type": "application/json"},
-        data=b"{}",
+        data=json.dumps({"link": link}).encode() if link else b"{}",
     )
     try:
         with _owner_verified_secret_urlopen(
@@ -393,7 +401,11 @@ def _logout(port: int) -> None:
         ) as resp:
             data = json.loads(resp.read())
             if data.get("ok"):
-                print("✅ All dashboard sessions revoked.")
+                print(
+                    "✅ That link and every session it opened are revoked."
+                    if link
+                    else "✅ All dashboard sessions revoked."
+                )
             else:
                 print(
                     f"❌ Failed to revoke sessions: {data.get('error', 'unknown error')}",

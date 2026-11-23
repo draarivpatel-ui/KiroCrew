@@ -64,6 +64,25 @@ class TestLogout:
         assert req.get_header("X-local-secret") == "test-secret"
         assert capsys.readouterr().out == "✅ All dashboard sessions revoked.\n"
 
+    def test_logout_link_sends_only_that_link(self, monkeypatch, capsys):
+        """``kirocrew logout --link`` names the link in the body; without it the body is empty."""
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
+        )
+
+        from kiro_crew.cli_server import _logout
+
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"ok": true}'
+        mock_resp.__enter__ = MagicMock(return_value=mock_resp)
+        mock_resp.__exit__ = MagicMock(return_value=False)
+
+        link = "http://127.0.0.1:5476?token=abc.def"
+        with patch("kiro_crew.cli_server.loopback_urlopen", return_value=mock_resp) as opener:
+            _logout(5476, link)
+        assert json.loads(opener.call_args.args[0].data) == {"link": link}
+        assert capsys.readouterr().out == "✅ That link and every session it opened are revoked.\n"
+
     def test_logout_gateway_not_running(self, tmp_path, monkeypatch):
         """Missing secret file means gateway not running."""
         monkeypatch.setattr("kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "")

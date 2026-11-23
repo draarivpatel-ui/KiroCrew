@@ -1077,6 +1077,16 @@ async def api_logout(request: web.Request) -> web.Response:
         )
         return web.json_response({"error": "invalid secret"}, status=403)
 
+    # ``{"link": ...}`` (``kirocrew logout --link``) ends one credential family only:
+    # that link, every session it opened and their refresh chains.
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except (ValueError, TypeError):
+        body = {}
+    link = body.get("link", "") if isinstance(body, dict) else ""
+    if link:
+        return await _logout_link(request, str(link))
+
     # Fail-closed: the counter bump raises when neither the live nor the
     # persisted counter can be read (bumping from an assumed base could persist a LOWER
     # counter, resurrecting revoked sessions after restart) or when the write
@@ -1107,6 +1117,41 @@ async def api_logout(request: web.Request) -> web.Response:
         outcome="success",
         source="cli",
         resources="all-sessions-revoked",
+    )
+    return web.json_response({"ok": True})
+
+
+async def _logout_link(request: web.Request, link: str) -> web.Response:
+    """Revoke one link's credential family for an already-authorized ``/api/logout``."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from kiro_crew.dashboard.token_auth_tokens import revoke_credential_family
+
+    token = link.strip()
+    if "token=" in token:
+        token = (parse_qs(urlsplit(token).query).get("token") or [""])[0]
+    try:
+        revoked = await asyncio.to_thread(revoke_credential_family, token)
+    except OSError:
+        logger.warning("logout --link failed: could not persist the revocation", exc_info=True)
+        return web.json_response(
+            {
+                "error": "could not persist the link revocation; logout not completed",
+                "code": "revocation_persist_failed",
+            },
+            status=500,
+        )
+    if not revoked:
+        return web.json_response(
+            {"error": "not a dashboard link signed by this gateway", "code": "invalid_link"},
+            status=400,
+        )
+    _sel().log_api_access(
+        caller=request.remote or "unknown",
+        operation="logout",
+        outcome="success",
+        source="cli",
+        resources="link-family-revoked",
     )
     return web.json_response({"ok": True})
 

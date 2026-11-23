@@ -4,9 +4,9 @@
 
 Token authentication for the Kiro Crew dashboard. The owner mints a time-limited, HMAC-SHA256 signed URL from the CLI (`kirocrew token`) or via direct-message commands on Slack (`!dashboard` or `/kirocrew dashboard`), Telegram and Webex (`/kirocrew dashboard`), and Teams (`/dashboard`). An aiohttp middleware validates the token on every GATED request (query param or cookie fallback) and sets a session cookie on first use. A bypass route returns before validation, and that set is wider than static assets — see the bypass inventory below. The token is pinned to a peer key: the client address by default, or a `ts:node:` / `ts:login:` identity on a Tailscale path (`token_auth.TokenStateManager.bind_peer()`), so the pin is not always an IP. Ordinary loopback requests require token authentication (`token_auth.token_auth_middleware()`; `test_loopback_requires_token`). Internal routes have separate loopback-plus-`X-Internal-Secret` and mixed-route cookie-authentication branches. SEL coverage of token GENERATION is per caller, not intrinsic to minting: `generate_token()` itself logs only `nonce_evicted`, an eviction side effect, so a caller that does not log leaves its mint unaudited. The gateway's `--json-ready` startup path is that case — it calls `generate_token()` directly with no accompanying generation event.
 
-`TokenStateManager` bounds concurrently valid link nonces with FIFO eviction, allowing multiple browser tabs and CLI sessions without unbounded link-state growth (`token_auth.TokenStateManager`). All in-memory link-session state is managed by that thread-safe component. Auth is **not** purely in memory: the persistent HMAC signing key `token_signing.key` and persisted revoked access-cookie nonces in `token_revoked_nonces.json` let signed cookies and per-session logouts survive a gateway restart. `POST /api/auth/logout` revokes one access cookie and its refresh chain; `kirocrew logout` advances the persisted revocation generation embedded in both token kinds, ending all established browser sessions and refresh chains (`token_secret`, `RevokedNonceStore`, `revocation_gen.py`).
+`TokenStateManager` bounds concurrently valid link nonces with FIFO eviction, allowing multiple browser tabs and CLI sessions without unbounded link-state growth (`token_auth.TokenStateManager`). All in-memory link-session state is managed by that thread-safe component. Auth is **not** purely in memory: the persistent HMAC signing key `token_signing.key` and persisted revoked access-cookie nonces in `token_revoked_nonces.json` let signed cookies and per-session logouts survive a gateway restart. `POST /api/auth/logout` revokes one access cookie and its refresh chain; `kirocrew logout` advances the persisted revocation generation embedded in both token kinds, ending all established browser sessions and refresh chains; `kirocrew logout --link <url>` ends one **credential family** only (`token_secret`, `RevokedNonceStore`, `revocation_gen.py`; see *Credential families* below).
 
-The dashboard also issues a paired **refresh cookie** (`mc_refresh_{port}`, HttpOnly, path-restricted to `/api/auth`) alongside the access cookie on initial token-URL use. The SPA calls `POST /api/auth/refresh` before the access cookie expires to rotate both cookies, so an active browser can continue without another `!dashboard` / `kirocrew token` link. Refresh tokens are HMAC-signed with the persistent `token_signing.key`; `RefreshStateManager` permits only the chain-head replay under its source-IP grace conditions, and any other consumed-`jti` replay revokes the chain (`test_tr_u_22a_grace_accepts_only_chain_head`).
+The dashboard also issues a paired **refresh cookie** (`mc_refresh_{port}`, HttpOnly, path-restricted to `/api/auth`) alongside the access cookie on initial token-URL use, except for a `no_refresh` link and an app token, which get none (`test_renewal_never_widens.py`). The SPA calls `POST /api/auth/refresh` before the access cookie expires to rotate both cookies, so an active browser can continue without another `!dashboard` / `kirocrew token` link. Refresh tokens are HMAC-signed with the persistent `token_signing.key`; `RefreshStateManager` permits only the chain-head replay under its source-IP grace conditions, and any other consumed-`jti` replay revokes the chain (`test_tr_u_22a_grace_accepts_only_chain_head`).
 
 An existing dashboard session can recover another browser with `POST /api/auth/mobile-link`. The endpoint requires the normal access-cookie session and an allowed same-origin request; it refuses unauthenticated and app-scoped callers. It returns a normal signed URL token plus `Cache-Control: no-store`. The response may also carry `image`, a PNG data-URI QR code of that same URL that the Connect-your-phone dialog shows; the encode runs off the event loop, a failed encode drops the field and still returns the link, and the URL is never logged on either path; the browser uses that token through the ordinary link-to-cookie exchange, which establishes a separate access cookie and a refresh chain. The dashboard presents this as **Settings → Security → Sign in on mobile**, so a mobile browser whose storage was cleared can be restored without exposing a raw token prompt. The returned link has the normal five-minute click window, is built only from the configured external dashboard origin, and must be transferred only to the intended device.
 
@@ -248,7 +248,12 @@ differently:
 - `no_refresh`: no refresh chain is issued at the token→session exchange, and any
   refresh cookie already held for this port is expired. `session_exp` therefore
   becomes a real ceiling instead of a starting value. Available for the
-  phone-access QR by opting out of `dashboard.qr_session_until_restart`.
+  phone-access QR by opting out of `dashboard.qr_session_until_restart`, and on
+  any `GET /api/token/local` mint that passes `no_refresh=1`, which
+  `kirocrew token` does whenever `--ttl` is below the 20 h default: a
+  `--ttl 10m` link opens a ten-minute session that no refresh can stretch.
+  Without the flag `session_exp` stays a starting value, so the 1 h links a
+  chat channel or the mobile-link mint hand out still renew as before.
 - `boot`: the session is scoped to the gateway PROCESS that minted it
   (`boot_id.current_boot_id`, a per-process value that is never persisted).
   Validation rejects a mismatch on both the link and the cookie path, and the
@@ -283,6 +288,34 @@ differently:
   When that key is not login-scoped (`ts:login:`), the phone-access QR refuses
   the mint instead (`403 caller_device_bound`): its child could sign in only the
   device already showing it. A login-scoped key still mints.
+
+**An app token gets no refresh chain.** Its exchange mints a session cookie
+that keeps `app` and `app_iat`, and no `mc_refresh_<port>`: a rotation mints a
+plain session with no `app` claim, so one refresh would lift the app out of
+its manifest scope and past its disable. When the session ends the app
+re-exchanges its secret, as it does when its token is refused. A refresh cookie
+the browser already held is not the app's and is left alone. A rotation carries
+every bounding claim the chain has (`boot`, `require_peer` + `peer_key`,
+`owner_mint`, `family`, the embed ports) onto both halves of the new pair
+(`test_a_rotation_carries_every_bound_onto_both_halves`).
+
+### Credential families
+
+A link's `nonce` names its **family**. The exchange stamps it as the `family`
+claim on the session token and on the refresh chain, every rotation carries
+it, and `_caller_bounds` copies it onto a child link a session lends a phone
+(`token_auth_tokens.FAMILY_CLAIM`, `token_family`). `kirocrew logout --link
+<url or token>` posts `{"link": ...}` to `/api/logout` (loopback or the
+same-user socket, plus `X-Local-Secret`, like the plain logout), and
+`revoke_credential_family` records `family:<id>` in `RevokedNonceStore` until
+`MAX_REFRESH_TTL_SECS` from now. `validate_token` refuses a link or session of
+that family on both paths, and `validate_refresh_token` refuses its chains,
+with reason `session revoked`; every other session stays signed in. The link
+needs only a valid signature, so an expired link still ends the sessions it
+opened. An unsigned value answers `400 invalid_link`; a record that could not
+be stored answers `500 revocation_persist_failed`. A session minted before the
+claim existed is its own family: revoking its link ends only the link
+(`test_renewal_never_widens.py`).
 
 `require_peer` is no longer exclusive to the QR shape. An **ordinary** session
 whose `?token=` exchange resolved a daemon-verified allowed peer also opens its

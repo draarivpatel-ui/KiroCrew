@@ -405,6 +405,14 @@ def register_logout_parser(sub: _Commands) -> None:
         default=None,
         help="Dashboard port (default: resolved from KIROCREW_PORT env or dashboard.url config)",
     )
+    logout_parser.add_argument(
+        "--link",
+        default="",
+        help=(
+            "Revoke only this dashboard link (the URL or its token): the link, every "
+            "session it opened and their refresh chains. Other sessions stay signed in."
+        ),
+    )
 
 
 def register_open_parser(sub: _Commands) -> None:

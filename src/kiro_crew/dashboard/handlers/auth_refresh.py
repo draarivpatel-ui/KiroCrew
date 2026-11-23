@@ -32,6 +32,7 @@ from kiro_crew.dashboard.refresh_tokens import (
     refresh_token_boot,
     refresh_token_embed_forward_port,
     refresh_token_embed_parent_port,
+    refresh_token_family,
     refresh_token_owner_minted,
     refresh_token_peer_key,
     refresh_token_requires_peer,
@@ -703,6 +704,11 @@ async def api_auth_refresh(request: web.Request) -> web.Response:
     carried_owner_mint = refresh_token_owner_minted(refresh_token)
     if carried_owner_mint:
         _carried_claims["owner_mint"] = "1"
+    # The link this chain descends from, onto both halves, so the owner's revocation of
+    # that link still reaches every session this rotation mints.
+    carried_family = refresh_token_family(refresh_token)
+    if carried_family:
+        _carried_claims["family"] = carried_family
     # The embedding parent's port, for the CSP frame-ancestors of a framed remote
     # pane. Dropped here, the pane went blank on its first load after a refresh.
     carried_embed_parent_port = refresh_token_embed_parent_port(refresh_token)
@@ -742,6 +748,7 @@ async def api_auth_refresh(request: web.Request) -> web.Response:
         require_peer=require_peer,
         peer_key=bound_peer_key,
         owner_mint=carried_owner_mint,
+        family=carried_family,
         embed_parent_port=carried_embed_parent_port,
         embed_forward_port=carried_embed_forward_port,
     )

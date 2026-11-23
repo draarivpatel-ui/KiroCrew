@@ -680,6 +680,10 @@ def validate_token(token: str, *, use_session_exp: bool = False) -> tuple[bool, 
         valid, reason = _state.is_nonce_valid(token_nonce)
         if not valid:
             return False, "", reason
+    # The owner ended this credential family (``revoke_credential_family``): the link
+    # itself and every session descended from it, on both paths.
+    if credential_family_revoked(token_family(data)):
+        return False, "", "session revoked"
     return True, data.get("sub", ""), ""
 
 
@@ -1259,6 +1263,72 @@ def revoke_access_cookie(token: str) -> bool:
     if not _get_revoked_store().revoke(nonce, session_exp):
         # Held in memory only: a restart before the file reads again would forget it.
         raise OSError("revoked-nonce store could not be read; the logout was not stored")
+    return True
+
+
+#: The signed claim naming the credential a session descends from: the ``nonce`` of
+#: the link it was exchanged from. The exchange stamps it on the session token and the
+#: refresh chain, every rotation carries it, and a child link a session lends a phone
+#: (``_caller_bounds``) carries it too, so one revocation reaches all of them.
+FAMILY_CLAIM = "family"
+# Family revocations share the revoked-nonce store under their own key prefix, so a
+# family id can never collide with a per-cookie nonce entry.
+_FAMILY_KEY_PREFIX = "family:"
+
+
+def token_family(data: object) -> str:
+    """The credential family of a decoded token payload: its claim, else its own nonce."""
+    if not isinstance(data, dict):
+        return ""
+    family = data.get(FAMILY_CLAIM) or data.get("nonce") or ""
+    return family if isinstance(family, str) else ""
+
+
+def credential_family_revoked(family: str) -> bool:
+    """Whether the owner ended the credential family *family*."""
+    return bool(family) and _get_revoked_store().is_revoked(_FAMILY_KEY_PREFIX + family)
+
+
+def revoke_credential_family(token: str) -> bool:
+    """End the link *token* and every session and refresh chain it minted.
+
+    Only the signature is checked: the link's own click window and session may have
+    run out while the sessions it minted live on, and those are what this ends. The
+    record outlives everything the family can still hold, since a revoked chain cannot
+    rotate: its newest refresh token lapses within ``MAX_REFRESH_TTL_SECS``.
+    Returns False for a token that is not a signed dashboard credential. Raises
+    ``OSError`` when the denylist could not be stored, like :func:`revoke_access_cookie`.
+    """
+    from kiro_crew.dashboard.refresh_tokens import MAX_REFRESH_TTL_SECS
+
+    parts = token.split(".", 1)
+    if len(parts) != 2:
+        return False
+    try:
+        payload = _b64url_decode(parts[0])
+    except Exception:
+        return False
+    if not _ct_eq(parts[1], _sign(payload)):
+        return False
+    try:
+        data = json.loads(payload)
+    except Exception:
+        return False
+    if not isinstance(data, dict) or data.get("aud") == CONNECTOR_AUDIENCE:
+        return False
+    family = token_family(data)
+    if not family:
+        return False
+    key = _FAMILY_KEY_PREFIX + family
+    if not _get_revoked_store().revoke(key, time.time() + MAX_REFRESH_TTL_SECS):
+        raise OSError("revoked-nonce store could not be read; the revocation was not stored")
+    _sel_fn().log_api_access(
+        caller="system",
+        operation="dashboard_sessions_revoked",
+        outcome="ok",
+        source="token_auth",
+        resources="action=revoke_family",
+    )
     return True
 
 

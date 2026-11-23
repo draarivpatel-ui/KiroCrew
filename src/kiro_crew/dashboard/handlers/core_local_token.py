@@ -144,6 +144,11 @@ async def api_token_local(request: web.Request) -> web.Response:
         efp = request.query.get("embed_forward_port", "")
         if efp.isdigit() and 1 <= int(efp) <= 65535:
             extra["embed_forward_port"] = str(int(efp))
+    # A caller that asked for a shorter session than the default makes its TTL a
+    # ceiling: the link gets no refresh chain, so a refresh cannot stretch it to 20 h.
+    # It can only narrow the link, so any caller may ask.
+    if request.query.get("no_refresh", "") == "1":
+        extra["no_refresh"] = "1"
     # The provenance gate knows WHICH app's backend owns the calling process, so
     # the audit row names it: a token minted by an app is attributed to that app,
     # and any later per-app scoping of this grant is a data change here rather

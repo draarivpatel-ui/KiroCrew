@@ -438,6 +438,28 @@ class TestTokenCommand:
         # The two URLs must be separated by a blank line.
         assert f"{loopback_line}\n\n{custom_line}" in out
 
+    @pytest.mark.parametrize(("ttl", "ceiling"), [("10m", True), ("19h", True), ("20h", False)])
+    def test_a_ttl_below_the_default_asks_for_a_link_that_cannot_renew(
+        self, ttl, ceiling, monkeypatch
+    ):
+        """``--ttl 10m`` means a ten-minute session, so the mint asks for no refresh chain."""
+        from kiro_crew.cli_server import _token
+
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
+        )
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.KiroCrewConfig.load",
+            lambda: MagicMock(dashboard=MagicMock(url="")),
+        )
+        monkeypatch.setattr("kiro_crew.cli_server.dashboard_origin", lambda u: "")
+        with patch(
+            "kiro_crew.cli_server._owner_verified_secret_urlopen",
+            return_value=self._mock_token_response("abc123"),
+        ) as opener:
+            _token(argparse.Namespace(ttl=ttl, port=7777))
+        assert ("&no_refresh=1" in opener.call_args.args[0].full_url) is ceiling
+
     # ── stdout is a machine interface: failures go to stderr ─────────────────
     #
     # `_token`'s stdout is regex-parsed by the remote-mint path
