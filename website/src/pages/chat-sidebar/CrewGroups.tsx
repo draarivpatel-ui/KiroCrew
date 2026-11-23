@@ -39,7 +39,7 @@ const BADGE_CLS: Record<CrewBadge, string> = {
   disabled: 'text-muted',
 }
 
-const badgeLabel = (badge: CrewBadge): string => (
+export const badgeLabel = (badge: CrewBadge): string => (
   badge === 'online' ? i18nT('pages.chatSidebar.crew_status_online')
     : badge === 'reconnecting' ? i18nT('pages.chatSidebar.crew_status_reconnecting')
       : badge === 'error' ? i18nT('pages.chatSidebar.crew_status_error')
