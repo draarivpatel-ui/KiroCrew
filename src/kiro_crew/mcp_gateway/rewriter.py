@@ -247,11 +247,7 @@ def _load_fingerprint(path: Path) -> dict[str, Any] | None:
     inputs = data.get("inputs")
     outputs = data.get("outputs")
     which = data.get("which")
-    if not (
-        isinstance(inputs, dict)
-        and isinstance(outputs, dict)
-        and isinstance(which, dict)
-    ):
+    if not (isinstance(inputs, dict) and isinstance(outputs, dict) and isinstance(which, dict)):
         return None
     overlays = outputs.get("overlays")
     sidecars = outputs.get("sidecars")
@@ -281,8 +277,7 @@ def _load_fingerprint(path: Path) -> dict[str, Any] | None:
         if not _valid_sig(sig):
             return None
     if not all(
-        isinstance(k, str) and _WHICH_KEY_SEP in k and isinstance(v, str)
-        for k, v in which.items()
+        isinstance(k, str) and _WHICH_KEY_SEP in k and isinstance(v, str) for k, v in which.items()
     ):
         return None
     return data
@@ -413,8 +408,7 @@ def _cached_rewrite_result(
                 for entry in servers.values()
                 if isinstance(entry, dict)
                 and (
-                    entry.get(_WRAPPER_MARKER) is True
-                    or entry.get(_WRAPPER_MARKER_LEGACY) is True
+                    entry.get(_WRAPPER_MARKER) is True or entry.get(_WRAPPER_MARKER_LEGACY) is True
                 )
             )
             if wrapped:
@@ -459,9 +453,7 @@ def _store_fingerprint(
     }
     wrote = False
     try:
-        fd, tmp = tempfile.mkstemp(
-            prefix=f".{path.name}-", suffix=".tmp", dir=str(path.parent)
-        )
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}-", suffix=".tmp", dir=str(path.parent))
         fd_owned = True
         try:
             platform_compat.fchmod_safe(fd, 0o600)
@@ -488,9 +480,7 @@ def _store_fingerprint(
         )
 
 
-def _relock_legacy_settings_overlay(
-    overlay_dir: Path, stored: dict[str, Any] | None
-) -> None:
+def _relock_legacy_settings_overlay(overlay_dir: Path, stored: dict[str, Any] | None) -> None:
     """Re-assert owner-only protection on the leftover legacy settings
     overlay — the ONE guard this pass keeps for that file.
 
@@ -730,9 +720,7 @@ def rewrite_agents(
     # ACL when the stored fingerprint vouches for it.
     _relock_legacy_settings_overlay(overlay_dir, stored)
     if stored is not None and stored.get("inputs") == current_inputs:
-        cached = _cached_rewrite_result(
-            stored, overlay_dir=overlay_dir, stubs_dir=stubs_dir
-        )
+        cached = _cached_rewrite_result(stored, overlay_dir=overlay_dir, stubs_dir=stubs_dir)
         if cached is not None and approvals is not None:
             # The overlays and sidecars behind the cache are files an agent can
             # edit along with the fingerprint that vouches for them, so the
@@ -795,8 +783,10 @@ def rewrite_agents(
         try:
             loaded = loads_user_json(kiro_settings_json.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
+                _note_declared(approvals, loaded.get("mcpServers"))
                 settings_poolable = _injectable_settings_servers(
-                    loaded, stub_set,
+                    loaded,
+                    stub_set,
                     pooling_enabled=pooling_enabled,
                     forward_env=forward_env,
                     identity_keys=identity_keys,
@@ -812,9 +802,11 @@ def rewrite_agents(
             notes.source_read_failed = True
             settings_read_transient = True
             logger.warning("failed to read global mcp.json: %s", exc)
+            _mark_declared_incomplete(approvals)
         except (json.JSONDecodeError, UnicodeDecodeError) as exc:
             # Content problem — cacheable; a fix changes the stat signature.
             logger.warning("failed to read global mcp.json: %s", exc)
+            _mark_declared_incomplete(approvals)
     else:
         # ``is_file()`` answers False for a missing file AND for a stat fault
         # whose errno pathlib chooses to swallow, so it cannot be read as
@@ -918,13 +910,12 @@ def rewrite_agents(
                 overlay_name,
                 first_claim,
             )
+            _mark_declared_incomplete(approvals)
             continue
         if (
             injection_unknown
             and (overlay_dir / overlay_name).is_file()
-            and _overlay_inputs_unchanged(
-                stored, current_inputs, source_name=path.name
-            )
+            and _overlay_inputs_unchanged(stored, current_inputs, source_name=path.name)
             and _kept_overlay_vouched(stored, overlay_dir=overlay_dir, name=overlay_name)
         ):
             # Keep without classifying: the spec is not read on this path, so a
@@ -933,6 +924,7 @@ def rewrite_agents(
             # next boot reads that source and prunes its overlay then.
             overlay_keys_claimed.setdefault(overlay_key, overlay_name)
             transient_keep.add(overlay_name)
+            _mark_declared_incomplete(approvals)
             continue
         try:
             # The hardened reader keeps the transient/deterministic split the
@@ -962,6 +954,7 @@ def rewrite_agents(
                 path.name,
                 exc,
             )
+            _mark_declared_incomplete(approvals)
             continue
         except ValueError as exc:
             # Deterministic: the CONTENT is bad (JSON, frontmatter, encoding, a
@@ -969,8 +962,10 @@ def rewrite_agents(
             # stat signature, which invalidates the fingerprint — so this skip
             # is safe to cache.
             logger.warning("skipping agent %s: %s", path.name, exc)
+            _mark_declared_incomplete(approvals)
             continue
         if not isinstance(spec, dict):
+            _mark_declared_incomplete(approvals)
             continue
         # Guarantee a non-empty agent identity. The rewriter reads
         # ``~/.kiro/agents/*.json`` directly, and a user- or tool-dropped file
@@ -999,6 +994,7 @@ def rewrite_agents(
                 spec["name"],
                 MATE_IDENTITY_PREFIX,
             )
+            _mark_declared_incomplete(approvals)
             continue
         # Parsed and taken: this source owns the destination for the rest of
         # the pass. A source skipped above claims nothing, like one skipped for
@@ -1423,6 +1419,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         launch_fingerprint,
         target_stem,
     )
+    from kiro_crew.mcp_gateway.launch_approval_heal import prefold_digests  # noqa: F401
     from kiro_crew.mcp_gateway.manager import is_credential_env_key  # noqa: F401
     from kiro_crew.mcp_gateway.rewriter_env import (  # noqa: F401
         _ENV_NAMES_CASE_INSENSITIVE,
@@ -1491,3 +1488,16 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
     from kiro_crew.mcp_utils import mcp_server_alias  # noqa: F401
     from kiro_crew.sandbox import scrub_agent_denied_env  # noqa: F401
     from kiro_crew.security import is_sensitive_path  # noqa: F401
+
+
+def _note_declared(approvals: LaunchApprovals | None, servers: Any) -> None:
+    """Record every server *servers* names as declared on this pass."""
+    if approvals is not None and isinstance(servers, dict):
+        for name in servers:
+            approvals.note_declared(str(name))
+
+
+def _mark_declared_incomplete(approvals: LaunchApprovals | None) -> None:
+    """This pass skipped a source, so it cannot tell that a server is gone."""
+    if approvals is not None:
+        approvals.declared_incomplete = True
