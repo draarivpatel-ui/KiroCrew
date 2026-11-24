@@ -252,6 +252,10 @@ differently:
   any `GET /api/token/local` mint that passes `no_refresh=1`, which
   `kirocrew token` does whenever `--ttl` is below the 20 h default: a
   `--ttl 10m` link opens a ten-minute session that no refresh can stretch.
+  `--renewable` opts out, for a caller whose short TTL bounds where the link is
+  stored rather than how long the session lasts: `cloud connect` mints with
+  `--ttl 6h --renewable` because its token transits SSM command history, and
+  asks again without the flag when a box's release predates it.
   Without the flag `session_exp` stays a starting value, so the 1 h links a
   chat channel or the mobile-link mint hand out still renew as before.
 - `boot`: the session is scoped to the gateway PROCESS that minted it

@@ -45,6 +45,24 @@ class TestMintToken:
         assert "grep -m1 'token='" in captured["command"]
         assert "localhost" not in captured["command"]
 
+    def test_the_session_it_opens_renews_past_its_short_ttl(self, monkeypatch):
+        """The 6h bounds the token's stay in SSM history, so the mint asks for renewal.
+
+        A box on a release without ``--renewable`` refuses the flag; the command then
+        asks again without it rather than failing the connect.
+        """
+        captured = {}
+
+        def fake_run_command(_iid, command, *_a, **_k):
+            captured["command"] = command
+            return ssm.CommandResult("Success", "http://127.0.0.1:5476/?token=tok123", "", 0)
+
+        monkeypatch.setattr(ssm, "run_command", fake_run_command)
+        assert connect.mint_token("i-0abc", "dev") == "tok123"
+        first, _, fallback = captured["command"].partition(" || ")
+        assert first.endswith("--ttl 6h --renewable 2>/dev/null")
+        assert fallback.startswith("kirocrew token --ttl 6h 2>/dev/null;")
+
 
 class TestBuildUrl:
     def test_with_token(self):

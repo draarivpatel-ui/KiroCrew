@@ -460,6 +460,35 @@ class TestTokenCommand:
             _token(argparse.Namespace(ttl=ttl, port=7777))
         assert ("&no_refresh=1" in opener.call_args.args[0].full_url) is ceiling
 
+    @pytest.mark.parametrize("ttl", ["6h"])
+    def test_renewable_keeps_a_short_ttl_link_renewing(self, ttl, monkeypatch):
+        """``--renewable`` (what cloud connect passes) asks for no ceiling at 6h."""
+        from kiro_crew.cli_server import _token
+
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
+        )
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.KiroCrewConfig.load",
+            lambda: MagicMock(dashboard=MagicMock(url="")),
+        )
+        monkeypatch.setattr("kiro_crew.cli_server.dashboard_origin", lambda u: "")
+        with patch(
+            "kiro_crew.cli_server._owner_verified_secret_urlopen",
+            return_value=self._mock_token_response("abc123"),
+        ) as opener:
+            _token(argparse.Namespace(ttl=ttl, port=7777, renewable=True))
+        assert "no_refresh" not in opener.call_args.args[0].full_url
+
+    def test_the_cloud_connect_mint_command_parses_with_renewable(self):
+        """The flag cloud connect sends on the box is one ``kirocrew token`` accepts."""
+        from kiro_crew.cli_parser_gateway import register_token_parser
+
+        parser = argparse.ArgumentParser()
+        register_token_parser(parser.add_subparsers(dest="command"))
+        args = parser.parse_args(["token", "--ttl", "6h", "--renewable"])
+        assert (args.ttl, args.renewable) == ("6h", True)
+
     # ── stdout is a machine interface: failures go to stderr ─────────────────
     #
     # `_token`'s stdout is regex-parsed by the remote-mint path

@@ -203,9 +203,10 @@ def _token(args: argparse.Namespace) -> None:
     if bearer:
         # A bearer session is never exchanged, so it opens no refresh chain anyway.
         url += "&kind=session"
-    elif ttl < MAX_SESSION_TTL_SECS:
+    elif ttl < MAX_SESSION_TTL_SECS and not getattr(args, "renewable", False):
         # A TTL shorter than the default is the lifetime the operator asked for, so
-        # the session the link opens must not renew past it.
+        # the session the link opens must not renew past it, unless the caller said
+        # its TTL bounds something else (``--renewable``).
         url += "&no_refresh=1"
     req = urllib.request.Request(url, headers={"X-Local-Secret": secret})
     try:
