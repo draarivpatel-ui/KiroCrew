@@ -30,15 +30,15 @@ from kiro_crew.dashboard.handlers.mcp_gateway_routes import (
     _assess_server,
     _collect_server_rows,
     _env_pooling_outcome,
+    _folder_declarations,
     _freeze_stub_servers,
     _launch_specs_for,
     _local_overlay_section,
     _overlay_shadowed_keys,
-    declared_launch,
 )
 from kiro_crew.dashboard.handlers.mcp_probe import _probe_currency
 from kiro_crew.dashboard.state import DashboardState
-from kiro_crew.mcp_gateway import hazards, launch_resolve
+from kiro_crew.mcp_gateway import folder_use, hazards, launch_resolve
 from kiro_crew.mcp_gateway.launch_approval import (
     approve,
     display_launches,
@@ -327,9 +327,11 @@ async def api_mcp_gateway_set_stub(request: web.Request) -> web.Response:
     operator's answer to "share this server across chats?" in
     ``mcp_gateway.cwd_use``; sent without ``stub`` it records only that. A
     routed backend runs in one fixed folder outside the project, so ``stub: true``
-    is refused (``cwd_unconfirmed``) for a server that is not Kiro Crew's own and
-    is not answered ``not_used``, and this route is the only writer of the launch
-    approvals the rewriter needs before it wraps a server.
+    is refused (``cwd_unconfirmed``) for a server no fact clears
+    (``mcp_gateway.folder_use``: Kiro Crew's own, the edition's list) and is not
+    answered ``not_used``. A roots observation refuses it only when every source
+    agrees (``folder_use.roots_keeps_per_chat``). This route is the only writer of the
+    launch approvals the rewriter needs before it wraps a server.
 
     ``expected_entry`` optionally constrains an approval to the command, args and
     env shown on an ``mcp.server`` card. The card middleware binds this field to
@@ -350,11 +352,11 @@ async def api_mcp_gateway_set_stub(request: web.Request) -> web.Response:
         _CWD_USES,
         _resolve_cwd_use,
         _resolve_cwd_use_launch,
-        effective_cwd_answer,
     )
     from kiro_crew.config.loader import (  # noqa: F811
         ConfigReadError,
         ConfigWriteRefused,
+        KiroCrewConfig,
         config_path,
         update_config_locked,
     )
@@ -507,6 +509,31 @@ async def api_mcp_gateway_set_stub(request: web.Request) -> web.Response:
     # would otherwise observe it runs at the next gateway start, and an agent
     # can edit ``mcp.json`` or a spec in between. Before any write, so a name
     # with nothing to approve changes nothing.
+    # All readers use the same value-free declaration scan and name-wide rule.
+    # Batch sharing still uses the hazard verdict in _stub_eligibility.
+    declarations = await asyncio.to_thread(_folder_declarations)
+    gw_cfg = KiroCrewConfig.load().mcp_gateway
+    folder_free = await asyncio.to_thread(folder_use.edition_folder_free)
+    asked_roots = await asyncio.to_thread(folder_use.roots_requesting, gw_cfg.socket_path)
+    if stub and not resolve_eligibility:
+        if declarations.per_chat(
+            names,
+            asked_roots,
+            folder_free,
+            getattr(gw_cfg, "cwd_use", None) or {},
+            getattr(gw_cfg, "cwd_use_launch", None) or {},
+        ):
+            _log_stub_rejection("cwd_roots")
+            return web.json_response(
+                {
+                    "error": (
+                        "this server asked a chat for its project folder, so each "
+                        "chat runs its own copy. Nothing was changed."
+                    ),
+                    "code": "cwd_roots",
+                },
+                status=409,
+            )
     launches: dict[str, list[Any]] = {}
     if stub:
         try:
@@ -681,13 +708,7 @@ async def api_mcp_gateway_set_stub(request: web.Request) -> web.Response:
         # The launch each name declares now, which a ``not_used`` answer is bound
         # to. A scan that fails reads as "cannot tell", which keeps every answer
         # exactly as it reads today rather than asking again.
-        current_launch: dict[str, str | None] = {}
-        if cwd_answer is not None or stub:
-            try:
-                rows = await asyncio.to_thread(_collect_server_rows)
-                current_launch = {n: declared_launch(rows.get(n)) for n in names}
-            except Exception:
-                logger.warning("mcp server scan for the cwd answer failed", exc_info=True)
+        current_launch = {n: declarations.launch(n) for n in names}
 
         # Read here, off the loop, so ``list_servers()`` and its own config reads
         # stay out of the locked read-modify-write below.
@@ -739,8 +760,16 @@ async def api_mcp_gateway_set_stub(request: web.Request) -> web.Response:
                 unconfirmed = [
                     n
                     for n in written
-                    if n not in KIROCREW_BIN_MCP_SERVERS
-                    and effective_cwd_answer(answers.get(n), bindings.get(n), current_launch.get(n))
+                    if folder_use.folder_free_source(
+                        n,
+                        folder_free,
+                        folder_use.effective_answer(n, answers, bindings, current_launch.get(n)),
+                        asked_roots=(
+                            not resolve_eligibility and folder_use.roots_observed(n, asked_roots)
+                        ),
+                    )
+                    is None
+                    and folder_use.effective_answer(n, answers, bindings, current_launch.get(n))
                     != _CWD_NOT_USED
                 ]
                 if unconfirmed and not resolve_eligibility:
@@ -882,7 +911,6 @@ async def api_mcp_gateway_set_stub(request: web.Request) -> web.Response:
                 },
                 status=409,
             )
-
         # Turning a stub on approves the launches resolved above for the names written.
         decided = list(resolved.get("eligible") or [])
         if stub and decided:
