@@ -130,6 +130,11 @@ def _token_refusal_message(exc: urllib.error.HTTPError) -> str:
 #: variable it does not read.
 EMBED_FORWARD_PORT_ENV = "KIROCREW_EMBED_FORWARD_PORT"
 
+#: ``--renewable`` for a caller on another machine: an embedding gateway minting a
+#: pane's token sets it, for the same reason as :data:`EMBED_FORWARD_PORT_ENV`. A CLI
+#: that predates the flag ignores the variable and renews every session anyway.
+RENEWABLE_ENV = "KIROCREW_RENEWABLE_SESSION"
+
 
 def _embed_query(args: argparse.Namespace) -> str:
     """The pane claims for ``/api/token/local``: ``&embed_parent_port=``, and with it
@@ -203,7 +208,9 @@ def _token(args: argparse.Namespace) -> None:
     if bearer:
         # A bearer session is never exchanged, so it opens no refresh chain anyway.
         url += "&kind=session"
-    elif ttl < MAX_SESSION_TTL_SECS and not getattr(args, "renewable", False):
+    elif ttl < MAX_SESSION_TTL_SECS and not (
+        getattr(args, "renewable", False) or os.environ.get(RENEWABLE_ENV, "") == "1"
+    ):
         # A TTL shorter than the default is the lifetime the operator asked for, so
         # the session the link opens must not renew past it, unless the caller said
         # its TTL bounds something else (``--renewable``).

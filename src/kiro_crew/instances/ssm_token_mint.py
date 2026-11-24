@@ -41,6 +41,7 @@ from kiro_crew.instances.constants import DEFAULT_SSM_MINT_TIMEOUT_SECS
 from kiro_crew.instances.token_mint import (
     _OUTPUT_TAIL_CHARS,
     NO_LAUNCHER_MARKER,
+    RENEWABLE_PREFIX,
     TokenMintError,
     _mint_timeout_advice,
     _redacted_output_tail,
@@ -197,7 +198,7 @@ async def mint_remote_token_ssm(
     port = _validate_port(remote_port)
     embed_port = _validate_port(embed_parent_port)
 
-    remote_command = build_remote_command(
+    remote_command = RENEWABLE_PREFIX + build_remote_command(
         remote_bin, _token_subcommand(ttl, port, embed_port), marker_port=port
     )
 

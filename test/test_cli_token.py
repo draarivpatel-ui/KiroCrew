@@ -480,6 +480,32 @@ class TestTokenCommand:
             _token(argparse.Namespace(ttl=ttl, port=7777, renewable=True))
         assert "no_refresh" not in opener.call_args.args[0].full_url
 
+    @pytest.mark.parametrize("ttl", ["30m"])
+    def test_an_embedding_gateway_variable_keeps_a_pane_link_renewing(self, ttl, monkeypatch):
+        """The variable a pane mint exports counts as ``--renewable``; without it 30m caps."""
+        from kiro_crew.cli_server import _token
+        from kiro_crew.cli_server_requests import RENEWABLE_ENV
+
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
+        )
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.KiroCrewConfig.load",
+            lambda: MagicMock(dashboard=MagicMock(url="")),
+        )
+        monkeypatch.setattr("kiro_crew.cli_server.dashboard_origin", lambda u: "")
+        urls = []
+        for value in ("1", ""):
+            monkeypatch.setenv(RENEWABLE_ENV, value)
+            with patch(
+                "kiro_crew.cli_server._owner_verified_secret_urlopen",
+                return_value=self._mock_token_response("abc123"),
+            ) as opener:
+                _token(argparse.Namespace(ttl=ttl, port=7777))
+            urls.append(opener.call_args.args[0].full_url)
+        assert "no_refresh" not in urls[0]
+        assert "&no_refresh=1" in urls[1]
+
     def test_the_cloud_connect_mint_command_parses_with_renewable(self):
         """The flag cloud connect sends on the box is one ``kirocrew token`` accepts."""
         from kiro_crew.cli_parser_gateway import register_token_parser

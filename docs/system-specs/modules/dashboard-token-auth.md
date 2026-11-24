@@ -255,7 +255,13 @@ differently:
   `--renewable` opts out, for a caller whose short TTL bounds where the link is
   stored rather than how long the session lasts: `cloud connect` mints with
   `--ttl 6h --renewable` because its token transits SSM command history, and
-  asks again without the flag when a box's release predates it.
+  asks again without the flag when a box's release predates it. A remote-instance
+  pane mint (`instances/token_mint.py`, over SSH or SSM) exports
+  `KIROCREW_RENEWABLE_SESSION=1`, which `kirocrew token` reads as `--renewable`:
+  a lent hop's 30m and a row's TTL bound the machine-to-machine credential, so a
+  loaded pane renews as it always has. A variable rather than the flag because
+  that mint `exec`s the remote CLI, and a release that predates the flag ignores
+  the variable and renews every session anyway.
   Without the flag `session_exp` stays a starting value, so the 1 h links a
   chat channel or the mobile-link mint hand out still renew as before.
 - `boot`: the session is scoped to the gateway PROCESS that minted it
