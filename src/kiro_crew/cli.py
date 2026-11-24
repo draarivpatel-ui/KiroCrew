@@ -1296,7 +1296,9 @@ def main() -> None:
     elif args.command == "logout":
         from kiro_crew.cli_server import _logout, resolve_client_port
 
-        _logout(resolve_client_port(args.port), getattr(args, "link", "") or "")
+        # ``or ""`` here would collapse "--link was omitted" into "--link ''",
+        # which `_logout` must tell apart: the first revokes everything.
+        _logout(resolve_client_port(args.port), getattr(args, "link", None))
     elif args.command == "status":
         from kiro_crew.cli_server import _status
 

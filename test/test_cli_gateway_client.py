@@ -83,6 +83,46 @@ class TestLogout:
         assert json.loads(opener.call_args.args[0].data) == {"link": link}
         assert capsys.readouterr().out == "✅ That link and every session it opened are revoked.\n"
 
+    def test_plain_logout_sends_a_body_with_no_link_key(self, monkeypatch, capsys):
+        """No ``--link`` is its own ask: the body names no link, so all sessions end."""
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
+        )
+
+        from kiro_crew.cli_server import _logout
+
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"ok": true}'
+        mock_resp.__enter__ = MagicMock(return_value=mock_resp)
+        mock_resp.__exit__ = MagicMock(return_value=False)
+
+        with patch("kiro_crew.cli_server.loopback_urlopen", return_value=mock_resp) as opener:
+            _logout(5476)
+        assert json.loads(opener.call_args.args[0].data) == {}
+        assert capsys.readouterr().out == "✅ All dashboard sessions revoked.\n"
+
+    @pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+    def test_a_blank_link_is_refused_before_anything_is_sent(self, monkeypatch, capsys, blank):
+        """``--link ""`` names no link, so it must NOT widen into the revoke-all.
+
+        The refusal comes before the secret is read and before any connection is
+        opened, so nothing reaches the gateway that it could act on.
+        """
+
+        def _must_not_read(_port, **_kw):
+            raise AssertionError("the blank link must be refused before the secret is read")
+
+        monkeypatch.setattr("kiro_crew.cli_server.read_local_secret", _must_not_read)
+
+        from kiro_crew.cli_server import _logout
+
+        with patch("kiro_crew.cli_server.loopback_urlopen") as opener:
+            with pytest.raises(SystemExit) as exited:
+                _logout(5476, blank)
+        assert exited.value.code == 1
+        opener.assert_not_called()
+        assert "--link needs a dashboard link or its token" in capsys.readouterr().err
+
     def test_logout_gateway_not_running(self, tmp_path, monkeypatch):
         """Missing secret file means gateway not running."""
         monkeypatch.setattr("kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "")
@@ -173,6 +213,55 @@ class TestLogout:
         assert code == 1
         assert capsys.readouterr().err == "❌ Failed to revoke sessions: HTTP 403: invalid secret\n"
         revoke.assert_not_called()
+
+    @staticmethod
+    async def _post_logout_body(monkeypatch, body: bytes):
+        """Serve the real ``api_logout`` on loopback and POST *body* at it.
+
+        The raw body goes straight at the route rather than through ``_logout``,
+        because the CLI cannot express a non-string ``link`` and the route has to
+        refuse one anyway. Returns ``(status, parsed body)``.
+        """
+        from aiohttp import web
+        from aiohttp.test_utils import TestClient, TestServer
+
+        from kiro_crew.dashboard.handlers import core
+
+        monkeypatch.setattr(core, "_sel", MagicMock)
+        app = web.Application()
+        app["local_secret"] = "the-secret"
+        app.router.add_post("/api/logout", core.api_logout)
+        async with TestClient(TestServer(app, host="127.0.0.1")) as client:
+            resp = await client.post(
+                "/api/logout", data=body, headers={"X-Local-Secret": "the-secret"}
+            )
+            return resp.status, await resp.json()
+
+    @pytest.mark.parametrize("link", ["", "   ", "\t\n", 5, None, ["a"]])
+    @pytest.mark.asyncio
+    async def test_a_link_key_that_names_nothing_revokes_nothing(self, monkeypatch, link):
+        """A supplied-but-unusable ``link`` is a 400, never a revoke-all.
+
+        The key's PRESENCE is the ask "end exactly this one", so an empty, blank
+        or non-string value must be refused rather than falling through to the
+        every-session revocation an omitted key means.
+        """
+        revoke = AsyncMock()
+        monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke)
+        status, body = await self._post_logout_body(
+            monkeypatch, json.dumps({"link": link}).encode()
+        )
+        assert (status, body["code"]) == (400, "invalid_link")
+        revoke.assert_not_called()
+
+    @pytest.mark.asyncio
+    async def test_a_body_with_no_link_key_still_revokes_every_session(self, monkeypatch):
+        """The omitted-key case keeps its meaning: end every dashboard session."""
+        revoke = AsyncMock()
+        monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke)
+        status, body = await self._post_logout_body(monkeypatch, b"{}")
+        assert (status, body) == (200, {"ok": True})
+        revoke.assert_awaited_once()
 
     def test_logout_connection_error(self, tmp_path, monkeypatch):
         """Connection error means gateway not running."""

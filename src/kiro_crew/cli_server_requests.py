@@ -199,13 +199,14 @@ def _token(args: argparse.Namespace) -> None:
     # send gate is needed here; the live connected-peer verdict is the single
     # authority.
     url = f"http://{_CLI_LOOPBACK}:{port}/api/token/local?ttl={args.ttl}" + _embed_query(args)
-    if ttl < MAX_SESSION_TTL_SECS:
-        # A TTL shorter than the default is the lifetime the operator asked for, so
-        # the session it opens must not renew past it.
-        url += "&no_refresh=1"
     bearer = bool(getattr(args, "bearer", False))
     if bearer:
+        # A bearer session is never exchanged, so it opens no refresh chain anyway.
         url += "&kind=session"
+    elif ttl < MAX_SESSION_TTL_SECS:
+        # A TTL shorter than the default is the lifetime the operator asked for, so
+        # the session the link opens must not renew past it.
+        url += "&no_refresh=1"
     req = urllib.request.Request(url, headers={"X-Local-Secret": secret})
     try:
         with _owner_verified_secret_urlopen(
@@ -370,12 +371,26 @@ def _emit_session_urls(port: int, token: str) -> None:
             )
 
 
-def _logout(port: int, link: str = "") -> None:
+def _logout(port: int, link: str | None = None) -> None:
     """Revoke dashboard sessions by calling the gateway's /api/logout endpoint.
 
     With *link* (a dashboard link or its bare token) only that link's credential
     family ends: the link, every session it opened, and their refresh chains.
+    ``None`` is the distinct "no ``--link`` was given" ask, which ends every
+    session; a given-but-blank value is refused here rather than silently
+    becoming that one.
     """
+    # A blank ``--link`` names no link, and the one thing it must NOT do is widen
+    # into the revoke-all: the operator asked to end one sign-in. Refuse before
+    # anything is read or sent.
+    if link is not None and not link.strip():
+        print(
+            "❌ --link needs a dashboard link or its token. To revoke every "
+            "session, run `kirocrew logout` with no --link.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     # /api/logout acts on owner authority, so the secret must reach only this
     # install's own gateway. The authoritative proof is bound to the live
     # connection in _owner_verified_secret_urlopen (_connected_peer_verdict on
@@ -393,7 +408,7 @@ def _logout(port: int, link: str = "") -> None:
         url,
         method="POST",
         headers={"X-Local-Secret": secret, "Content-Type": "application/json"},
-        data=json.dumps({"link": link}).encode() if link else b"{}",
+        data=json.dumps({"link": link}).encode() if link is not None else b"{}",
     )
     try:
         with _owner_verified_secret_urlopen(
@@ -403,7 +418,7 @@ def _logout(port: int, link: str = "") -> None:
             if data.get("ok"):
                 print(
                     "✅ That link and every session it opened are revoked."
-                    if link
+                    if link is not None
                     else "✅ All dashboard sessions revoked."
                 )
             else:

@@ -1083,9 +1083,22 @@ async def api_logout(request: web.Request) -> web.Response:
         body = await request.json() if request.can_read_body else {}
     except (ValueError, TypeError):
         body = {}
-    link = body.get("link", "") if isinstance(body, dict) else ""
-    if link:
-        return await _logout_link(request, str(link))
+    # Omitted and supplied are DIFFERENT asks, so an unusable value must not fall
+    # through to the revoke-all below: no ``link`` key means "end every session",
+    # a ``link`` key means "end exactly this one", and an empty, blank or
+    # non-string value is neither. Widening it would make `kirocrew logout
+    # --link ""` sign every session out while naming one.
+    if isinstance(body, dict) and "link" in body:
+        link = body["link"]
+        if not isinstance(link, str) or not link.strip():
+            return web.json_response(
+                {
+                    "error": "link must be a dashboard link or its token",
+                    "code": "invalid_link",
+                },
+                status=400,
+            )
+        return await _logout_link(request, link)
 
     # Fail-closed: the counter bump raises when neither the live nor the
     # persisted counter can be read (bumping from an assumed base could persist a LOWER

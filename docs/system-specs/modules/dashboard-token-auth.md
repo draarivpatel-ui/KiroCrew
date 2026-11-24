@@ -296,24 +296,32 @@ its manifest scope and past its disable. When the session ends the app
 re-exchanges its secret, as it does when its token is refused. A refresh cookie
 the browser already held is not the app's and is left alone. A rotation carries
 every bounding claim the chain has (`boot`, `require_peer` + `peer_key`,
-`owner_mint`, `family`, the embed ports) onto both halves of the new pair
+`owner_mint`, `family`, `ancestors`, the embed ports) onto both halves of the new pair
 (`test_a_rotation_carries_every_bound_onto_both_halves`).
 
 ### Credential families
 
 A link's `nonce` names its **family**. The exchange stamps it as the `family`
-claim on the session token and on the refresh chain, every rotation carries
-it, and `_caller_bounds` copies it onto a child link a session lends a phone
-(`token_auth_tokens.FAMILY_CLAIM`, `token_family`). `kirocrew logout --link
+claim on the session token and on the refresh chain, and every rotation carries
+it (`token_auth_tokens.FAMILY_CLAIM`, `token_family`). A child link a session
+lends a phone (`_caller_bounds`) keeps its own nonce as its family and lists
+the lender's family and the lender's own ancestors, nearest first, in the
+`ancestors` claim (`ANCESTORS_CLAIM`, `token_lineage`); the exchange, the chain
+and every rotation carry `ancestors` beside `family`, so a grandchild that
+session lends descends from both. A credential is refused when its family or
+any ancestor is revoked: revoking the lender ends the child, the session its
+exchange opened and that session's chain, while revoking the child ends only
+the child and what it opened. `kirocrew logout --link
 <url or token>` posts `{"link": ...}` to `/api/logout` (loopback or the
 same-user socket, plus `X-Local-Secret`, like the plain logout), and
 `revoke_credential_family` records `family:<id>` in `RevokedNonceStore` until
 `MAX_REFRESH_TTL_SECS` plus an hour from now. `validate_token` refuses a link or session of
-that family on both paths, and `validate_refresh_token` refuses its chains,
-with reason `session revoked`; every other session stays signed in. While the
+that family or descended from it on both paths, and `validate_refresh_token`
+refuses its chains, with reason `session revoked`; every other session stays
+signed in. While the
 denylist file cannot be read, every family-bearing credential is refused
 instead (`session revocation state unavailable`), refresh rotation included.
-The rotation and the exchange check the family again just before they mint a
+The rotation and the exchange check the whole lineage again just before they mint a
 refresh token, with no await in between, so a chain token minted while the
 owner revokes cannot outlive the record. A revocation the store could not
 write is reported as not done, the same as a per-session logout

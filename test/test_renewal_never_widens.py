@@ -2,11 +2,13 @@
 
 An app token exchanged through ``?token=`` gets no refresh chain, so a rotation cannot
 turn it into a session without its ``app`` claim. A rotation carries every bounding
-claim its chain has onto both halves of the new pair. A link, the sessions it opened,
-their rotations and the child links they lend a phone share one credential family,
-which ``revoke_credential_family`` (``kirocrew logout --link``) ends together without
-touching any other session. ``kirocrew token --ttl`` below the default asks for a link
-whose TTL is a ceiling: that half lives in ``test_cli_token.py``.
+claim its chain has onto both halves of the new pair. A link, the sessions it opened
+and their rotations share one credential family, which ``revoke_credential_family``
+(``kirocrew logout --link``) ends together without touching any other session. A child
+link a session lends a phone is a family of its own that descends from the lender's, so
+revoking the lender ends it too, and revoking it ends only what it opened. ``kirocrew
+token --ttl`` below the default asks for a link whose TTL is a ceiling: that half lives
+in ``test_cli_token.py``.
 """
 
 from __future__ import annotations
@@ -180,7 +182,11 @@ async def test_an_app_exchange_leaves_a_refresh_cookie_it_did_not_mint_alone(
 @pytest.mark.asyncio
 async def test_a_rotation_carries_every_bound_onto_both_halves() -> None:
     refresh, _chain, _jti, _exp = generate_refresh_token(
-        "owner", boot=current_boot_id(), owner_mint=True, family="link-nonce-1"
+        "owner",
+        boot=current_boot_id(),
+        owner_mint=True,
+        family="link-nonce-1",
+        ancestors="lender-nonce-1",
     )
     access, rotated = await _rotate(refresh)
     for token in (access, rotated):
@@ -188,6 +194,7 @@ async def test_a_rotation_carries_every_bound_onto_both_halves() -> None:
         assert claims["boot"] == current_boot_id()
         assert claims["owner_mint"] == "1"
         assert claims["family"] == "link-nonce-1"
+        assert claims["ancestors"] == "lender-nonce-1"
         assert "app" not in claims
     assert _claims(access)["session_exp"] - _claims(access)["iat"] <= MAX_SESSION_TTL_SECS
 
@@ -223,16 +230,71 @@ async def test_revoking_a_link_ends_it_its_sessions_and_their_refresh_chains() -
 
 
 @pytest.mark.asyncio
-async def test_a_child_link_a_session_lends_joins_its_family() -> None:
+async def test_revoking_the_lender_ends_the_child_its_session_and_rotated_chain() -> None:
     link = generate_token("owner")
     access, _refresh = await _exchange(link)
     carried, ttl = _caller_bounds(SimpleNamespace(get={"auth_token": access}.get))
     child = _lend(carried, ttl)
+    child_access, child_refresh = await _exchange(child)
+    rotated_access, rotated_refresh = await _rotate(child_refresh)
+    # A grandchild the child's rotated session lends descends from both.
+    grand_carried, grand_ttl = _caller_bounds(
+        SimpleNamespace(get={"auth_token": rotated_access}.get)
+    )
+    grandchild = _lend(grand_carried, grand_ttl)
+    nonce, child_nonce = _claims(link)["nonce"], _claims(child)["nonce"]
+    assert _claims(child)["ancestors"] == nonce
+    assert _claims(grandchild)["ancestors"] == f"{child_nonce},{nonce}"
+    for token in (child_access, child_refresh, rotated_access, rotated_refresh):
+        assert (_claims(token)["family"], _claims(token)["ancestors"]) == (child_nonce, nonce)
     assert validate_token(child)[0] is True
 
-    revoke_credential_family(link)
+    assert revoke_credential_family(link) is True
 
     assert validate_token(child)[0] is False
+    assert validate_token(grandchild)[0] is False
+    for session in (child_access, rotated_access):
+        assert validate_token(session, use_session_exp=True)[:3] == (False, "", "session revoked")
+    assert validate_refresh_token(rotated_refresh)[2] == "session revoked"
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_child_link_leaves_the_lending_session_and_its_chain() -> None:
+    link = generate_token("owner")
+    access, refresh = await _exchange(link)
+    carried, ttl = _caller_bounds(SimpleNamespace(get={"auth_token": access}.get))
+    child = _lend(carried, ttl)
+    child_access, child_refresh = await _exchange(child)
+
+    assert revoke_credential_family(child) is True
+
+    assert validate_token(child)[0] is False
+    assert validate_token(child_access, use_session_exp=True)[0] is False
+    assert validate_refresh_token(child_refresh)[2] == "session revoked"
+    assert validate_token(access, use_session_exp=True)[0] is True
+    assert validate_refresh_token(refresh)[0] is True
+    rotated_access, _rotated_refresh = await _rotate(refresh)
+    assert validate_token(rotated_access, use_session_exp=True)[0] is True
+
+
+@pytest.mark.asyncio
+async def test_a_rotation_rechecks_every_family_its_chain_descends_from(monkeypatch) -> None:
+    """The pre-mint re-check covers an ancestor, not only the chain's own family."""
+    link = generate_token("owner")
+    access, _parent_refresh = await _exchange(link)
+    carried, ttl = _caller_bounds(SimpleNamespace(get={"auth_token": access}.get))
+    _child_access, child_refresh = await _exchange(_lend(carried, ttl))
+    real_validate = h.validate_refresh_token
+
+    def _validate_then_revoke(token: str):
+        result = real_validate(token)
+        revoke_credential_family(link)
+        return result
+
+    monkeypatch.setattr(h, "validate_refresh_token", _validate_then_revoke)
+    resp = await _refresh(child_refresh)
+    assert (resp.status, json.loads(resp.body)["code"]) == (401, "invalid_refresh")
+    assert refresh_cookie_name(PORT) not in resp.cookies
 
 
 def test_a_forged_or_foreign_token_revokes_nothing() -> None:

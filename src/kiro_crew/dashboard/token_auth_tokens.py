@@ -684,9 +684,10 @@ def validate_token(token: str, *, use_session_exp: bool = False) -> tuple[bool, 
         valid, reason = _state.is_nonce_valid(token_nonce)
         if not valid:
             return False, "", reason
-    # The owner ended this credential family (``revoke_credential_family``): the link
-    # itself and every session descended from it, on both paths.
-    family_refusal = credential_family_refusal(token_family(data))
+    # The owner ended this credential family, or one it descends from
+    # (``revoke_credential_family``): the link itself and every session descended from it,
+    # on both paths.
+    family_refusal = credential_family_refusal(token_family(data), token_ancestors(data))
     if family_refusal:
         return False, "", family_refusal
     return True, data.get("sub", ""), ""
@@ -1273,9 +1274,14 @@ def revoke_access_cookie(token: str) -> bool:
 
 #: The signed claim naming the credential a session descends from: the ``nonce`` of
 #: the link it was exchanged from. The exchange stamps it on the session token and the
-#: refresh chain, every rotation carries it, and a child link a session lends a phone
-#: (``_caller_bounds``) carries it too, so one revocation reaches all of them.
+#: refresh chain, and every rotation carries it, so one revocation reaches all of them.
 FAMILY_CLAIM = "family"
+#: The families a credential's family descends from, nearest first, comma-separated.
+#: A child link a session lends a phone (``_caller_bounds``) keeps its own nonce as its
+#: family and lists the lender's family and ancestors here, so revoking the lender ends
+#: the child while revoking the child ends only the child and what it opened. Carried
+#: like ``family`` through the exchange, the chain and every rotation.
+ANCESTORS_CLAIM = "ancestors"
 # Family revocations share the revoked-nonce store under their own key prefix, so a
 # family id can never collide with a per-cookie nonce entry.
 _FAMILY_KEY_PREFIX = "family:"
@@ -1289,6 +1295,19 @@ def token_family(data: object) -> str:
     return family if isinstance(family, str) else ""
 
 
+def token_ancestors(data: object) -> str:
+    """A decoded token payload's ``ancestors`` claim, or ``""`` when it has none."""
+    if not isinstance(data, dict):
+        return ""
+    ancestors = data.get(ANCESTORS_CLAIM) or ""
+    return ancestors if isinstance(ancestors, str) else ""
+
+
+def token_lineage(data: object) -> str:
+    """The ``ancestors`` a credential this payload lends carries: its family, then its own."""
+    return ",".join(part for part in (token_family(data), token_ancestors(data)) if part)
+
+
 #: Margin on a family record's lifetime past ``MAX_REFRESH_TTL_SECS``. A rotation
 #: checks the family in memory just before it mints, with no await between, so a
 #: chain token minted after the check predates the record by no more than the instant
@@ -1296,18 +1315,20 @@ def token_family(data: object) -> str:
 _FAMILY_RECORD_MARGIN_SECS = 3600
 
 
-def credential_family_refusal(family: str) -> str:
-    """Why a credential of *family* is refused, or ``""`` when nothing ends it.
+def credential_family_refusal(family: str, ancestors: str = "") -> str:
+    """Why a credential of *family* descending from *ancestors* is refused, or ``""``.
 
-    Fails closed while the denylist file cannot be read (``readable`` retries the read),
-    so a refresh chain the owner ended cannot rotate on an empty reading of it.
+    Revoking any family in the lineage ends the credential. Fails closed while the
+    denylist file cannot be read (``readable`` retries the read), so a refresh chain the
+    owner ended cannot rotate on an empty reading of it.
     """
-    if not family:
+    lineage = [part for part in (family, *ancestors.split(",")) if part]
+    if not lineage:
         return ""
     store = _get_revoked_store()
     if not store.readable():
         return "session revocation state unavailable"
-    if store.is_revoked(_FAMILY_KEY_PREFIX + family):
+    if any(store.is_revoked(_FAMILY_KEY_PREFIX + part) for part in lineage):
         return "session revoked"
     return ""
 

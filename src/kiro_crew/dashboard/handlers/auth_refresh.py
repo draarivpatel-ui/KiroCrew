@@ -29,6 +29,7 @@ from kiro_crew.dashboard.refresh_tokens import (
     foreign_port_cookies,
     generate_refresh_token,
     refresh_cookie_name,
+    refresh_token_ancestors,
     refresh_token_boot,
     refresh_token_embed_forward_port,
     refresh_token_embed_parent_port,
@@ -705,18 +706,25 @@ async def api_auth_refresh(request: web.Request) -> web.Response:
     carried_owner_mint = refresh_token_owner_minted(refresh_token)
     if carried_owner_mint:
         _carried_claims["owner_mint"] = "1"
-    # The link this chain descends from, onto both halves, so the owner's revocation of
-    # that link still reaches every session this rotation mints.
+    # The link this chain descends from, and the families that link descends from, onto
+    # both halves, so the owner's revocation of any of them still reaches every session
+    # this rotation mints.
     carried_family = refresh_token_family(refresh_token)
-    if carried_family:
+    carried_ancestors = refresh_token_ancestors(refresh_token)
+    if carried_family or carried_ancestors:
         # Checked again here, after the peer-resolution await above: the owner may have
         # ended the family since validation, and nothing between this check and the mint
         # below awaits, so no pair this rotation mints can outlive the family record.
-        family_refusal = credential_family_refusal(carried_family)
+        family_refusal = credential_family_refusal(carried_family, carried_ancestors)
         if family_refusal:
             _audit(user_id, "refresh_token_use", "invalid", family_refusal)
-            return web.json_response({"error": "invalid_refresh"}, status=401)
+            return web.json_response(
+                {"error": "invalid_refresh", "code": "invalid_refresh"}, status=401
+            )
+    if carried_family:
         _carried_claims["family"] = carried_family
+    if carried_ancestors:
+        _carried_claims["ancestors"] = carried_ancestors
     # The embedding parent's port, for the CSP frame-ancestors of a framed remote
     # pane. Dropped here, the pane went blank on its first load after a refresh.
     carried_embed_parent_port = refresh_token_embed_parent_port(refresh_token)
@@ -757,6 +765,7 @@ async def api_auth_refresh(request: web.Request) -> web.Response:
         peer_key=bound_peer_key,
         owner_mint=carried_owner_mint,
         family=carried_family,
+        ancestors=carried_ancestors,
         embed_parent_port=carried_embed_parent_port,
         embed_forward_port=carried_embed_forward_port,
     )

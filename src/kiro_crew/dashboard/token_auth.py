@@ -89,6 +89,7 @@ from kiro_crew.dashboard.token_auth_paths import (
     _log_auth,
 )
 from kiro_crew.dashboard.token_auth_tokens import (  # noqa: F401  # re-export through this facade
+    ANCESTORS_CLAIM,
     APP_IAT_CLAIM,
     FAMILY_CLAIM,
     LINK_NOT_A_SESSION,
@@ -107,7 +108,9 @@ from kiro_crew.dashboard.token_auth_tokens import (  # noqa: F401  # re-export t
     generate_token,
     required_peer_key_unverified,
     requires_verified_peer_unverified,
+    token_ancestors,
     token_family,
+    token_lineage,
     validate_token_with_app,
     validate_token_with_app_off_loop,
 )
@@ -1101,6 +1104,7 @@ def token_auth_middleware(
             _owner_minted = False
             _session_peer_key = ""
             _family = ""
+            _ancestors = ""
             try:
                 payload_bytes = _b64url_decode(token.split(".")[0])
                 data = json.loads(payload_bytes)
@@ -1108,8 +1112,10 @@ def token_auth_middleware(
                 _owner_minted = str(data.get(OWNER_MINT_CLAIM, "")) == "1"
                 _link_nonce = str(data.get("nonce", ""))
                 # The credential family: this link, the session it becomes and its
-                # refresh chain end together (``revoke_credential_family``).
+                # refresh chain end together (``revoke_credential_family``), and so
+                # do they when a family it descends from ends.
                 _family = token_family(data)
+                _ancestors = token_ancestors(data)
                 # Carry the multi-instance frame-ancestors claim (the embedding
                 # parent dashboard's port) THROUGH the exchange. The framed
                 # document is authenticated by the session cookie minted below,
@@ -1203,6 +1209,8 @@ def token_auth_middleware(
                     _carried[OWNER_MINT_CLAIM] = "1"
                 if _family:
                     _carried[FAMILY_CLAIM] = _family
+                if _ancestors:
+                    _carried[ANCESTORS_CLAIM] = _ancestors
                 if app_name:
                     # An app session keeps the issue time of the app token it was
                     # exchanged from: a request whose token passed the check just
@@ -1422,7 +1430,7 @@ def token_auth_middleware(
                     max_age=0,
                     path=REFRESH_COOKIE_PATH,
                 )
-            elif not app_name and not credential_family_refusal(_family):
+            elif not app_name and not credential_family_refusal(_family, _ancestors):
                 # An app session gets no chain either: a rotation mints a plain
                 # session with no ``app`` claim, so one refresh would lift the app's
                 # scope. The app re-exchanges its secret when the session ends. A
@@ -1472,6 +1480,7 @@ def token_auth_middleware(
                         peer_key=_refresh_peer_key,
                         owner_mint=_owner_minted,
                         family=_family,
+                        ancestors=_ancestors,
                         embed_parent_port=_embed_parent_port,
                         embed_forward_port=_embed_forward_port,
                     )
