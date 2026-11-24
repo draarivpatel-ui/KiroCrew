@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { screen, fireEvent, act } from '@testing-library/react'
 import { renderWithProviders } from './helpers'
 import ChatInput from '../components/ChatInput'
+import { clickOptimize, isOptimizeDisabled, optimizeRow } from './optimizeRow'
 
 /**
  * While "Optimize prompt" runs, the composer is read-only and Send is disabled
@@ -32,9 +33,6 @@ const hangingOptimizer = (signals: AbortSignal[]) =>
     }
     return Promise.resolve({ ok: true, json: async () => [] })
   })
-
-const clickOptimize = () =>
-  fireEvent.click(screen.getByRole('button', { name: 'Optimize prompt' }))
 
 describe('ChatInput optimize: the in-flight overlay can be cancelled', () => {
   beforeEach(() => {
@@ -70,7 +68,7 @@ describe('ChatInput optimize: the in-flight overlay can be cancelled', () => {
     expect(screen.queryByTestId('optimize-error')).toBeNull()
     // The draft is the user's own text: a cancel writes nothing back.
     expect(onChange).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Optimize prompt' })).not.toBeDisabled()
+    expect(isOptimizeDisabled(optimizeRow())).toBe(false)
   })
 
   it('puts focus back in the composer so the keyboard returns without a second tap', async () => {

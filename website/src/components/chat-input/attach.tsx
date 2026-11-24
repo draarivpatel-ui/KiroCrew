@@ -186,9 +186,8 @@ export function AttachMenu({ plus, onUploadFiles, uploading, onCancelUpload, upl
   /** App composer actions (`composerActions.tsx`), a group of their own after
    *  the host's shortcuts so an app's row never sits among the host's. */
   appActionRows?: ReactNode
-  /** "Optimize prompt" while a turn runs (#23572), a menu row because the
-   *  busy send cluster is at its button cap. Null when idle: the cluster's
-   *  own Optimize button is back then. */
+  /** The "Optimize prompt" row, idle or mid-turn (#41795). Null where the
+   *  host opted out or the row lives in the ⋯ overflow instead. */
   optimizeRow?: ReactNode
   plus: ReturnType<typeof usePlusMenu>
   onUploadFiles?: (files: File[]) => void
