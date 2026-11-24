@@ -20,7 +20,7 @@ from typing import Any
 from kiro_crew import agent as agent_mod
 from kiro_crew import user_json
 from kiro_crew.mcp_cleanup import purge_deleted_proxy_from_config
-from kiro_crew.mcp_provenance import DERIVED_KEY
+from kiro_crew.mcp_provenance import COPIED_KEY, DERIVED_KEY
 from kiro_crew.mcp_utils import mcp_server_alias
 
 
@@ -36,13 +36,21 @@ def _norm_mcp_spec(spec: Any) -> Any:
 
     :data:`~kiro_crew.mcp_provenance.DERIVED_KEY` is excluded for the same reason: it
     records which field this rebuild computed, not how the server launches, and only
-    some entries carry it, so comparing it would mint the same growing suffix.
+    some entries carry it, so comparing it would mint the same growing suffix. So is
+    :data:`~kiro_crew.mcp_provenance.COPIED_KEY`, which records who copied the entry.
     """
     if not isinstance(spec, dict):
         return spec
     return {
-        k: v for k, v in spec.items() if k != DERIVED_KEY and not (k in ("env", "args") and not v)
+        k: v
+        for k, v in spec.items()
+        if k not in (DERIVED_KEY, COPIED_KEY) and not (k in ("env", "args") and not v)
     }
+
+
+def _is_copy(spec: Any) -> bool:
+    """True when *spec* carries :data:`~kiro_crew.mcp_provenance.COPIED_KEY`."""
+    return isinstance(spec, dict) and spec.get(COPIED_KEY) is True
 
 
 def raw_tools_project_onto_alias(
@@ -401,7 +409,8 @@ def _normalize_mcp_server_keys(
     for old_key in sorted(
         [k for k in servers if "/" in k and k not in managed], key=len, reverse=True
     ):
-        spec = _norm_mcp_spec(servers.pop(old_key))
+        raw = servers.pop(old_key)
+        spec = _norm_mcp_spec(raw)
         base = mcp_server_alias(old_key)
 
         # Reuse an existing home for an equivalent spec — the canonical alias or
@@ -411,6 +420,10 @@ def _normalize_mcp_server_keys(
             (k for k in servers if _is_family(k, base) and _norm_mcp_spec(servers[k]) == spec),
             None,
         )
+        # The comparison form drops the copy stamp. A copy keeps it on the entry
+        # written, unless it lands on a home without one: that home was not
+        # recorded as a copy (the user's, or an older build's), so it stays theirs.
+        copied = _is_copy(raw) and (alias is None or _is_copy(servers[alias]))
         if alias is None:
             # Genuinely distinct spec (or nothing here yet): take the canonical
             # alias if free, else the lowest free numeric suffix (never drop a
@@ -421,7 +434,7 @@ def _normalize_mcp_server_keys(
                 while f"{alias}-{n}" in servers:
                     n += 1
                 alias = f"{alias}-{n}"
-        servers[alias] = spec
+        servers[alias] = {**spec, COPIED_KEY: True} if copied else spec
         renames[old_key] = alias
         mounted_aliases[old_key] = alias
 
