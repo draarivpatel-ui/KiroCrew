@@ -1038,17 +1038,12 @@ async def api_session_agent_stream(request: web.Request) -> web.StreamResponse:
     return resp
 
 
-async def api_logout(request: web.Request) -> web.Response:
-    """POST /api/logout — revoke all active dashboard sessions.
+def _local_cli_caller_refusal(request: web.Request) -> web.Response | None:
+    """The 403 for a ``kirocrew logout`` call that is not this owner's CLI, else ``None``.
 
-    Called by ``kirocrew logout`` CLI. Admits a loopback origin OR a
-    kernel-attested same-user AF_UNIX peer (``_unix_peer_is_self``, which the
-    owner-only socket transport arrives as, with an empty ``request.remote``),
-    plus the local secret — same auth as /api/token/local — to prevent
-    unauthorized revocation.
+    Shared by ``/api/logout`` and ``/api/logout/link``, so the two cannot drift apart.
     """
     import kiro_crew.dashboard.handlers as _h  # noqa: F811
-    from kiro_crew.dashboard.token_auth import revoke_all_sessions_async  # noqa: F811
 
     # Reachable over loopback TCP or the dashboard's AF_UNIX socket. A unix peer
     # has an EMPTY request.remote, so the loopback test alone would 403 the
@@ -1076,35 +1071,46 @@ async def api_logout(request: web.Request) -> web.Response:
             resources="invalid-secret",
         )
         return web.json_response({"error": "invalid secret"}, status=403)
+    return None
 
-    # ``{"link": ...}`` (``kirocrew logout --link``) ends one credential family only:
-    # that link, every session it opened and their refresh chains.
+
+async def api_logout_link(request: web.Request) -> web.Response:
+    """POST /api/logout/link — revoke one link's credential family (``kirocrew logout --link``).
+
+    Its own route rather than a body on ``/api/logout``: a gateway that predates it
+    answers 404 here and changes no session, where ``/api/logout`` would ignore the
+    body and revoke them all. Same caller check as ``/api/logout``.
+    """
+    refusal = _local_cli_caller_refusal(request)
+    if refusal is not None:
+        return refusal
     try:
-        body = await request.json() if request.can_read_body else {}
+        body = await request.json() if request.can_read_body else None
     except (ValueError, TypeError):
-        # Empty bodies still mean revoke-all; malformed non-empty bodies do not.
-        body = {} if not await request.read() else None
-    if not isinstance(body, dict):
+        body = None
+    link = body.get("link") if isinstance(body, dict) else None
+    if not isinstance(link, str) or not link.strip():
         return web.json_response(
-            {"error": "logout body must be a JSON object", "code": "invalid_logout_body"},
+            {"error": "link must be a dashboard link or its token", "code": "invalid_link"},
             status=400,
         )
-    # Omitted and supplied are DIFFERENT asks, so an unusable value must not fall
-    # through to the revoke-all below: no ``link`` key means "end every session",
-    # a ``link`` key means "end exactly this one", and an empty, blank or
-    # non-string value is neither. Widening it would make `kirocrew logout
-    # --link ""` sign every session out while naming one.
-    if "link" in body:
-        link = body["link"]
-        if not isinstance(link, str) or not link.strip():
-            return web.json_response(
-                {
-                    "error": "link must be a dashboard link or its token",
-                    "code": "invalid_link",
-                },
-                status=400,
-            )
-        return await _logout_link(request, link)
+    return await _logout_link(request, link)
+
+
+async def api_logout(request: web.Request) -> web.Response:
+    """POST /api/logout — revoke all active dashboard sessions.
+
+    Called by ``kirocrew logout`` CLI. Admits a loopback origin OR a
+    kernel-attested same-user AF_UNIX peer (``_unix_peer_is_self``, which the
+    owner-only socket transport arrives as, with an empty ``request.remote``),
+    plus the local secret — same auth as /api/token/local — to prevent
+    unauthorized revocation.
+    """
+    from kiro_crew.dashboard.token_auth import revoke_all_sessions_async  # noqa: F811
+
+    refusal = _local_cli_caller_refusal(request)
+    if refusal is not None:
+        return refusal
 
     # Fail-closed: the counter bump raises when neither the live nor the
     # persisted counter can be read (bumping from an assumed base could persist a LOWER
@@ -1141,10 +1147,10 @@ async def api_logout(request: web.Request) -> web.Response:
 
 
 async def _logout_link(request: web.Request, link: str) -> web.Response:
-    """Revoke one link's credential family for an already-authorized ``/api/logout``."""
+    """Revoke one link's credential family for an already-authorized ``/api/logout/link``."""
     from urllib.parse import parse_qs, urlsplit
 
-    from kiro_crew.dashboard.token_auth_tokens import revoke_token_family
+    from kiro_crew.dashboard.token_auth_tokens import LegacyFamilyLink, revoke_token_family
 
     token = link.strip()
     try:
@@ -1157,6 +1163,15 @@ async def _logout_link(request: web.Request, link: str) -> web.Response:
         )
     try:
         revoked = await asyncio.to_thread(revoke_token_family, token)
+    except LegacyFamilyLink:
+        return web.json_response(
+            {
+                "error": "this link was minted before per-link revocation, so its sessions "
+                "cannot be found; run `kirocrew logout` to revoke every session",
+                "code": "legacy_link",
+            },
+            status=400,
+        )
     except OSError:
         logger.warning("logout --link failed: could not persist the revocation", exc_info=True)
         return web.json_response(
@@ -1178,9 +1193,6 @@ async def _logout_link(request: web.Request, link: str) -> web.Response:
         source="cli",
         resources="link-family-revoked",
     )
-    # ``scope`` is how the CLI tells this answer from an older gateway's: one that
-    # predates ``--link`` ignores the body, revokes every session and answers a
-    # bare ``{"ok": true}``.
     return web.json_response({"ok": True, "scope": "link"})
 
 

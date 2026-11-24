@@ -438,6 +438,9 @@ _state: TokenStateManager = TokenStateManager(max_concurrent_nonces=MAX_CONCURRE
 LINK_WINDOW_SECS = 300  # 5 minutes
 # Maximum session TTL — cookie cannot exceed this
 MAX_SESSION_TTL_SECS = 20 * 3600  # 20 hours
+#: Signed on every token this gateway mints: its family reaches what it opens, so
+#: :func:`revoke_token_family` may revoke it. A token without it predates families.
+FAMILY_MARKER_CLAIM = "fam_v"
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -577,6 +580,9 @@ def generate_token(
         # below the current persisted value, so revoke_all_sessions() kills
         # established cookies (not just the per-process nonce store).
         "gen": current_revocation_gen(),
+        # Minted by a gateway whose exchange and rotation carry the credential
+        # family, so revoking this token's family reaches what it opens.
+        FAMILY_MARKER_CLAIM: "1",
     }
     # A link is printed, posted to chat and kept in history, so the session
     # path accepts only a token its minter declared a session.
@@ -600,6 +606,7 @@ def generate_token(
             "prompt",
             "peer_key",
             "kind",
+            FAMILY_MARKER_CLAIM,
         }
         for k, v in extra.items():
             if k not in _reserved and isinstance(v, str) and v:
@@ -1329,6 +1336,10 @@ def token_lineage(data: object) -> str:
     return ",".join(part for part in (token_family(data), token_ancestors(data)) if part)
 
 
+class LegacyFamilyLink(ValueError):
+    """:func:`revoke_token_family` was handed a token minted before credential families."""
+
+
 #: The refusal reason while the family denylist file cannot be read.
 FAMILY_STATE_UNAVAILABLE = "session revocation state unavailable"
 
@@ -1370,8 +1381,9 @@ def revoke_token_family(token: str) -> bool:
     mints after the record is refused, and one minted just before it lapses within
     ``MAX_REFRESH_TTL_SECS``, inside the record's lifetime by
     ``_FAMILY_RECORD_MARGIN_SECS``. Returns False for a token that is not a signed
-    dashboard credential. Raises ``OSError`` when the denylist could not be stored,
-    like :func:`revoke_access_cookie`.
+    dashboard credential, and raises :class:`LegacyFamilyLink` for one without
+    :data:`FAMILY_MARKER_CLAIM`. Raises ``OSError`` when the denylist could not be
+    stored, like :func:`revoke_access_cookie`.
     """
     from kiro_crew.dashboard.refresh_tokens import MAX_REFRESH_TTL_SECS
 
@@ -1390,6 +1402,10 @@ def revoke_token_family(token: str) -> bool:
         return False
     if not isinstance(data, dict) or data.get("aud") == CONNECTOR_AUDIENCE:
         return False
+    if data.get(FAMILY_MARKER_CLAIM) != "1":
+        # Minted before families: the sessions it opened carry no family, so a
+        # record here would end the link alone while reporting them ended too.
+        raise LegacyFamilyLink("this link predates per-link revocation")
     family = token_family(data)
     if not family:
         return False

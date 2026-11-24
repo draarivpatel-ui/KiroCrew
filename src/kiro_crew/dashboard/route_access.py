@@ -68,6 +68,9 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     ("POST", "/api/chat/slots/{slot}/approve-for-me"): RouteAccess(
         "chat.approve_for_me.change", UNSTABLE
     ),
+    # Loopback or same-user socket plus X-Local-Secret (handlers/core.py); revokes one
+    # link's credential family for `kirocrew logout --link`.
+    ("POST", "/api/logout/link"): RouteAccess("auth.logout_link.revoke", UNSTABLE),
     # Owner gate (crew_api_owner.owner_route); Crew API phase 1a, no preview marking.
     # Contract test: test_crew_api_models.py.
     ("GET", "/v1/models"): RouteAccess("crew_api.models.list", STABLE),

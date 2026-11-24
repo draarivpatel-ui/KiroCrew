@@ -218,15 +218,6 @@ def _validate_port(port: int | None) -> int | None:
     return p
 
 
-#: Exported before every pane mint so the remote CLI treats the session as
-#: ``--renewable``: a pane's TTL (a lent hop's 30m cap, a row below 20h) bounds the
-#: machine-to-machine credential, and the loaded pane renews its session as it always
-#: has. A variable rather than the flag, like the forward port below, because the
-#: mint ``exec``s the remote CLI and a release that predates the flag would refuse it;
-#: such a release ignores the variable and renews every session anyway.
-RENEWABLE_PREFIX = "KIROCREW_RENEWABLE_SESSION=1; export KIROCREW_RENEWABLE_SESSION; "
-
-
 def _token_subcommand(
     ttl: str | None, port: int | None = None, embed_parent_port: int | None = None
 ) -> str:
@@ -462,7 +453,7 @@ def build_remote_token_command(
         f"KIROCREW_EMBED_FORWARD_PORT={embed_forward_port}; " "export KIROCREW_EMBED_FORWARD_PORT; "
         if embed_forward_port
         else ""
-    ) + RENEWABLE_PREFIX
+    )
     return prefix + build_remote_command(
         remote_bin,
         _token_subcommand(ttl, port, embed_parent_port),

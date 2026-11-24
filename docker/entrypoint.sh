@@ -173,7 +173,7 @@ fi
 
 if [ "${1:-gateway}" = "gateway" ]; then
     PORT="${KIROCREW_PORT:-5476}"
-    echo "[entrypoint] Dashboard login: run  docker exec <container> kirocrew token --ttl 2h --renewable"
+    echo "[entrypoint] Dashboard login: run  docker exec <container> kirocrew token --ttl 2h"
     echo "[entrypoint] then open the printed link, replacing the host with how you reach"
     echo "[entrypoint] this container (e.g. http://localhost:${PORT}/?token=... with -p ${PORT}:${PORT})."
     echo "[entrypoint] Chat sessions need a logged-in kiro-cli:  docker exec -it <container> kiro-cli login"

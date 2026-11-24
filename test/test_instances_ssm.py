@@ -1305,27 +1305,6 @@ class TestSsmMintOutputRedaction:
         # would pass the leak assertion while destroying the error's usefulness.
         assert "starting mint" in message
 
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("ttl", ["30m"])
-    async def test_an_ssm_pane_mint_asks_for_a_renewable_session(self, monkeypatch, ttl):
-        from kiro_crew.cloud import ssm as cloud_ssm
-        from kiro_crew.instances import ssm_token_mint as sm
-
-        sent = []
-
-        def fake_run_command(target, command, profile, region, **kwargs):
-            sent.append(command)
-            return cloud_ssm.CommandResult(
-                status="Success",
-                stdout="http://127.0.0.1:5476?token=abc.def",
-                stderr="",
-                exit_code=0,
-            )
-
-        monkeypatch.setattr(cloud_ssm, "run_command", fake_run_command)
-        assert await sm.mint_remote_token_ssm("i-0123456789abcdef0", ttl=ttl) == "abc.def"
-        assert sent[0].startswith(sm.RENEWABLE_PREFIX)
-
     @pytest.mark.parametrize("vector_name, stdout_template, secret", _VECTORS)
     def test_ssm_tail_is_no_weaker_than_the_ssh_tail(self, vector_name, stdout_template, secret):
         """Pin the INVARIANT, not just today's three vectors.

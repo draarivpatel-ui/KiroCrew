@@ -53,25 +53,6 @@ class TestTokenMint:
         with pytest.raises(TokenMintError):
             build_remote_token_command("", ttl="20h", port=99999)
 
-    @pytest.mark.parametrize("ttl", ["30m", "19h"])
-    def test_a_pane_mint_asks_for_a_renewable_session(self, ttl):
-        """A lent hop's 30m and a row below 20h bound the transport, so the pane renews."""
-        from kiro_crew.instances.token_mint import RENEWABLE_PREFIX, build_remote_token_command
-
-        command = build_remote_token_command("", ttl=ttl, embed_parent_port=5476)
-        assert RENEWABLE_PREFIX in command
-        assert command.index(RENEWABLE_PREFIX) < command.index("token --ttl")
-
-    @pytest.mark.parametrize("ttl", ["30m"])
-    def test_an_older_remote_is_sent_no_flag_it_could_refuse(self, ttl):
-        """The ask rides a variable, so a remote CLI that predates ``--renewable`` runs the
-        same argv it always did and ignores the variable; that release renews anyway."""
-        from kiro_crew.instances.token_mint import build_remote_token_command
-
-        command = build_remote_token_command("~/bin/kirocrew", ttl=ttl)
-        assert '"$HOME/bin/kirocrew" token --ttl 30m' in command
-        assert "--renewable" not in command
-
     def test_token_command_prefers_run_marker_for_port(self):
         from kiro_crew.config.paths import CONFIG_DIR_NAME, LEGACY_CONFIG_DIR_NAME
         from kiro_crew.instances.token_mint import (

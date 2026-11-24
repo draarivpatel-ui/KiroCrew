@@ -72,8 +72,8 @@ class Connection:
 def mint_token(instance_id: str, profile: str = "", region: str = "", *, ttl: str = "6h") -> str:
     """Mint a dashboard token on the instance via SSM; return the bare token.
 
-    Runs ``kirocrew token --ttl <ttl> --renewable`` on the box and parses the
-    token out of the printed loopback URL. Returns "" if it could not be obtained.
+    Runs ``kirocrew token --ttl <ttl>`` on the box and parses the token out of
+    the printed loopback URL. Returns "" if it could not be obtained.
 
     Accepted trade-off: the token transits SSM ``send-command`` output, which is
     retained in the account's SSM command-invocation history for the retention
@@ -88,17 +88,11 @@ def mint_token(instance_id: str, profile: str = "", region: str = "", *, ttl: st
     chicken-and-egg: the token is needed to build the authenticated URL the
     tunnel serves).
     """
-    safe_ttl = _safe_ttl(ttl)
     res = ssm.run_command(
         instance_id,
-        # The TTL bounds how long the token sits in SSM history, not the session, so
-        # ``--renewable`` keeps the session renewing past it. A box on a release that
-        # predates the flag refuses it and is asked again without it; such a release
-        # renews every session anyway. Grep for the token marker itself, not a
-        # hostname: the printed host (localhost vs 127.0.0.1) is presentation.
-        f"{{ kirocrew token --ttl {safe_ttl} --renewable 2>/dev/null"
-        f" || kirocrew token --ttl {safe_ttl} 2>/dev/null; }}"
-        " | grep -m1 'token=' || true",
+        # Grep for the token marker itself, not a hostname — the printed host
+        # (localhost vs 127.0.0.1) is presentation and may change.
+        f"kirocrew token --ttl {_safe_ttl(ttl)} 2>/dev/null | grep -m1 'token=' || true",
         profile,
         region,
         total_wait=90,

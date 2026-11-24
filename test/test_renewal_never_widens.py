@@ -429,7 +429,7 @@ async def test_logout_with_a_link_ends_that_family_only(monkeypatch, fake_sel) -
         return {"link": f"http://127.0.0.1:{PORT}/?token={link}"}
 
     request.json = _body
-    resp = await core_mod.api_logout(request)
+    resp = await core_mod.api_logout_link(request)
 
     assert (resp.status, json.loads(resp.body)) == (200, {"ok": True, "scope": "link"})
     revoke_all.assert_not_called()
@@ -447,8 +447,37 @@ async def test_logout_refuses_a_link_this_gateway_did_not_sign(monkeypatch, fake
         return {"link": "forged.token"}
 
     request.json = _body
-    resp = await core_mod.api_logout(request)
+    resp = await core_mod.api_logout_link(request)
     assert (resp.status, json.loads(resp.body)["code"]) == (400, "invalid_link")
+
+
+def _legacy_link() -> str:
+    """A signed link shaped like one minted before families: no ``fam_v`` marker."""
+    from kiro_crew.dashboard.token_auth_tokens import FAMILY_MARKER_CLAIM, _b64url_encode, _sign
+
+    claims = _claims(generate_token("owner"))
+    claims.pop(FAMILY_MARKER_CLAIM)
+    raw = json.dumps(claims, separators=(",", ":")).encode()
+    return f"{_b64url_encode(raw)}.{_sign(raw)}"
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_link_minted_before_families_is_refused(monkeypatch, fake_sel) -> None:
+    """Its sessions carry no family, so the route must not report them revoked."""
+    monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
+    link = _legacy_link()
+    request = _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+    request.can_read_body = True
+
+    async def _body() -> dict:
+        return {"link": link}
+
+    request.json = _body
+    resp = await core_mod.api_logout_link(request)
+    body = json.loads(resp.body)
+    assert (resp.status, body["code"]) == (400, "legacy_link")
+    assert "kirocrew logout" in body["error"]
+    assert validate_token(link)[0] is True
 
 
 # -- a caller can ask /api/token/local for a link whose TTL is a ceiling ---------------

@@ -36,7 +36,7 @@ from kiro_crew.dashboard.tailnet import (
     policy_off,
     tailnet_origin,
 )
-from kiro_crew.dashboard.token_auth import MAX_SESSION_TTL_SECS, parse_duration
+from kiro_crew.dashboard.token_auth import parse_duration
 from kiro_crew.loopback_http import loopback_urlopen
 from kiro_crew.port_resolution import resolve_client_port
 from kiro_crew.preflight import run_preflight_checks
@@ -130,11 +130,6 @@ def _token_refusal_message(exc: urllib.error.HTTPError) -> str:
 #: variable it does not read.
 EMBED_FORWARD_PORT_ENV = "KIROCREW_EMBED_FORWARD_PORT"
 
-#: ``--renewable`` for a caller on another machine: an embedding gateway minting a
-#: pane's token sets it, for the same reason as :data:`EMBED_FORWARD_PORT_ENV`. A CLI
-#: that predates the flag ignores the variable and renews every session anyway.
-RENEWABLE_ENV = "KIROCREW_RENEWABLE_SESSION"
-
 
 def _embed_query(args: argparse.Namespace) -> str:
     """The pane claims for ``/api/token/local``: ``&embed_parent_port=``, and with it
@@ -206,15 +201,7 @@ def _token(args: argparse.Namespace) -> None:
     url = f"http://{_CLI_LOOPBACK}:{port}/api/token/local?ttl={args.ttl}" + _embed_query(args)
     bearer = bool(getattr(args, "bearer", False))
     if bearer:
-        # A bearer session is never exchanged, so it opens no refresh chain anyway.
         url += "&kind=session"
-    elif ttl < MAX_SESSION_TTL_SECS and not (
-        getattr(args, "renewable", False) or os.environ.get(RENEWABLE_ENV, "") == "1"
-    ):
-        # A TTL shorter than the default is the lifetime the operator asked for, so
-        # the session the link opens must not renew past it, unless the caller said
-        # its TTL bounds something else (``--renewable``).
-        url += "&no_refresh=1"
     req = urllib.request.Request(url, headers={"X-Local-Secret": secret})
     try:
         with _owner_verified_secret_urlopen(
@@ -411,7 +398,9 @@ def _logout(port: int, link: str | None = None) -> None:
         print("❌ Gateway not running — start it with: kirocrew gateway", file=sys.stderr)
         sys.exit(1)
 
-    url = f"http://{_CLI_LOOPBACK}:{port}/api/logout"
+    # One link has its own route: a gateway that predates it refuses the path and
+    # changes nothing, where /api/logout would revoke every session.
+    url = f"http://{_CLI_LOOPBACK}:{port}/api/logout" + ("/link" if link is not None else "")
     req = urllib.request.Request(
         url,
         method="POST",
@@ -423,18 +412,6 @@ def _logout(port: int, link: str | None = None) -> None:
             req, port, timeout=5, operation="gateway_logout"
         ) as resp:
             data = json.loads(resp.read())
-            if data.get("ok") and link is not None and data.get("scope") != "link":
-                # A gateway older than ``--link`` ignores the body and revokes
-                # every session, so the one-link ask did not happen as asked.
-                print(
-                    "⚠️  The running gateway predates `kirocrew logout --link`, so it "
-                    "revoked EVERY dashboard session instead of just that link: every "
-                    "browser must sign in again. Restart the gateway "
-                    "(`kirocrew restart`) to get per-link revocation.",
-                    file=sys.stderr,
-                )
-                # Exit 0: a revocation did happen, only a wider one than asked for.
-                return
             if data.get("ok"):
                 print(
                     "✅ That link and every session it opened are revoked."
@@ -460,6 +437,16 @@ def _logout(port: int, link: str | None = None) -> None:
         from kiro_crew.loopback_http import http_error_reason
 
         reason = http_error_reason(e)
+        # A gateway older than ``--link`` has no such route: its router answers 404,
+        # or its token gate refuses the unknown path first. Either way nothing changed.
+        if link is not None and (e.code == 404 or (e.code == 403 and reason == "Token required")):
+            print(
+                "❌ The running gateway predates `kirocrew logout --link`, so nothing was "
+                "revoked. Restart the gateway (`kirocrew restart`) to revoke one link, or "
+                "run `kirocrew logout` to revoke every dashboard session.",
+                file=sys.stderr,
+            )
+            sys.exit(1)
         print(
             f"❌ Failed to revoke sessions: HTTP {e.code}" + (f": {reason}" if reason else ""),
             file=sys.stderr,

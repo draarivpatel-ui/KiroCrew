@@ -374,22 +374,7 @@ def register_token_parser(sub: _Commands) -> None:
         default=None,
         help="Dashboard port (default: resolved from KIROCREW_PORT env or dashboard.url config)",
     )
-    token_parser.add_argument(
-        "--ttl",
-        default="20h",
-        help=(
-            "Session lifetime, e.g. 1h, 30m (default: 20h). Below 20h it is a hard "
-            "limit: the session does not renew past it unless --renewable is given."
-        ),
-    )
-    token_parser.add_argument(
-        "--renewable",
-        action="store_true",
-        help=(
-            "Let the session renew past --ttl, for a caller whose short TTL bounds how "
-            "long the link is stored somewhere rather than how long the session lasts."
-        ),
-    )
+    token_parser.add_argument("--ttl", default="20h", help="Token TTL, e.g. 1h, 30m (default: 20h)")
     token_parser.add_argument(
         "--bearer",
         action="store_true",
