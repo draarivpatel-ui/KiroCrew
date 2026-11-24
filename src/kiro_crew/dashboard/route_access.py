@@ -79,4 +79,11 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # Owner gate, then the machine owner alone (crew_api_responses).
     # Contract test: test_crew_api_responses.py.
     ("POST", "/v1/responses"): RouteAccess("crew_api.responses.create", PREVIEW),
+    # Owner gate (crew_api_owner.owner_route); reads the model catalog, writes nothing.
+    # Contract test: test_crew_api_instance.py.
+    ("GET", "/v1/crew/capabilities"): RouteAccess("crew_api.capabilities.read", PREVIEW),
+    # Owner gate. The first call on a data home makes and keeps the instance id
+    # (relay_client.lease.crew_instance_id), so the verb is not ``read``; it changes
+    # nothing after that.
+    ("GET", "/v1/crew/info"): RouteAccess("crew_api.info.resolve", PREVIEW),
 }

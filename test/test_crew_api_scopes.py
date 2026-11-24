@@ -256,7 +256,7 @@ async def test_an_app_credential_reaches_no_crew_api_route_the_gateway_registers
         ),
         (
             "GET",
-            "/v1/crew/info",
+            "/v1/crew/grant",
             "bots:read",
             "owner_only",
             "owner_only:no-app-route",

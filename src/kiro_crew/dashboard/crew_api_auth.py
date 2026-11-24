@@ -15,7 +15,7 @@ authorization issues to an app, and refuses it from the matched route's row in
 :mod:`kiro_crew.dashboard.crew_api_scopes`: no route serves an app yet.
 
 :data:`OWNER_ONLY_PUBLIC_ROUTES` names the Public routes (``/v1/models``,
-``/v1/responses``) that serve the owner alone, through :func:`kiro_crew.dashboard.crew_api_owner.owner_route`.
+``/v1/responses``, ``/v1/crew/capabilities``, ``/v1/crew/info``) that serve the owner alone, through :func:`kiro_crew.dashboard.crew_api_owner.owner_route`.
 
 The frozen ``/v1/chat/completions`` is outside this module: it keeps the credentials
 it has always read.
@@ -59,6 +59,9 @@ QUERY_TOKEN_REFUSED = "Send the credential in the Authorization header, not in ?
 OWNER_ONLY_PUBLIC_ROUTES = {
     "/v1/models": "crew_api.models.list",
     "/v1/responses": "crew_api.responses.create",
+    "/v1/crew/capabilities": "crew_api.capabilities.read",
+    # Not a ``.read``: the first call on a data home makes and keeps the instance id.
+    "/v1/crew/info": "crew_api.info.resolve",
 }
 
 
