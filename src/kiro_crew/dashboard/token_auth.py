@@ -92,6 +92,7 @@ from kiro_crew.dashboard.token_auth_tokens import (  # noqa: F401  # re-export t
     ANCESTORS_CLAIM,
     APP_IAT_CLAIM,
     FAMILY_CLAIM,
+    FAMILY_STATE_UNAVAILABLE,
     LINK_NOT_A_SESSION,
     MAX_SESSION_TTL_SECS,
     OWNER_MINT_CLAIM,

@@ -47,6 +47,7 @@ from kiro_crew.dashboard.tailnet import (
     resolve_forwarded_peer,
 )
 from kiro_crew.dashboard.token_auth import (
+    FAMILY_STATE_UNAVAILABLE,
     MAX_SESSION_TTL_SECS,
     _cookie_port_from_host,
     bind_token_ip,
@@ -973,7 +974,12 @@ async def api_auth_logout(request: web.Request) -> web.Response:
             # is authentic and revoking it cannot be driven by a forged token.
             # Decided from the validation's own answer, not a second read of the store: an
             # unreadable file can read again in between, and that must not skip the revoke.
-            degraded = _reason.startswith("refresh state unavailable")
+            # An unreadable family denylist is the same case one store over: the family check
+            # runs last, after every other claim passed, so the chain is authentic and must
+            # still be revoked, or it renews once the denylist reads again.
+            degraded = _reason.startswith("refresh state unavailable") or (
+                _reason == FAMILY_STATE_UNAVAILABLE
+            )
             if degraded and chain_id:
                 revocation_persisted = await asyncio.to_thread(
                     _get_state().revoke_chain,

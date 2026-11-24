@@ -2,7 +2,7 @@
 #
 #   docker compose up -d
 #   docker compose exec kirocrew kiro-cli login          # one-time agent login
-#   docker compose exec kirocrew kirocrew token --ttl 2h # mint a dashboard link
+#   docker compose exec kirocrew kirocrew token --ttl 2h --renewable # mint a dashboard link
 #
 # Then open the printed link at http://localhost:5476/?token=...
 # Full guide: docs/guides/docker.md

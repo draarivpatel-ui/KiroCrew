@@ -57,8 +57,12 @@ Two one-time steps after the container is up:
    link yourself:
 
    ```
-   docker exec kirocrew kirocrew token --ttl 2h
+   docker exec kirocrew kirocrew token --ttl 2h --renewable
    ```
+
+   `--renewable` lets the session the link opens keep renewing past 2h, as it
+   always has. Without it, a `--ttl` under 20h is a hard limit and the session
+   ends at 2h.
 
    Open the printed link, substituting the host you reach the container on
    (with the mapping above: `http://localhost:5476/?token=...`). Login links
@@ -164,7 +168,7 @@ docker compose pull && docker compose up -d
 ```
 
 A browser tab opened before the upgrade may ask you to sign in again. Mint a
-new link with `docker exec kirocrew kirocrew token --ttl 2h`, as in
+new link with `docker exec kirocrew kirocrew token --ttl 2h --renewable`, as in
 [First-run setup](#first-run-setup).
 
 There is no in-container auto-update: the image is immutable and the tag is

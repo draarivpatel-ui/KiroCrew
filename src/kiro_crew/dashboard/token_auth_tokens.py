@@ -83,6 +83,7 @@ class RevokedNonceStore:
         # True while the file exists but could not be read (e.g. a Windows handle without
         # read sharing). Cookies fail closed and _persist refuses until a re-read works.
         self._state_path = state_path
+        self._reloading = False  # a background recovery read is in flight
         self._unreadable = not self._load()
 
     def revoke(self, nonce: str, session_exp: float) -> bool:
@@ -165,6 +166,26 @@ class RevokedNonceStore:
         if self._unreadable and self._load():
             self._unreadable = False
         return not self._unreadable
+
+    def read_ok_in_memory(self) -> bool:
+        """:meth:`readable` without the re-read: no I/O, so the event loop may call it."""
+        return not self._unreadable
+
+    def reload_in_background(self) -> None:
+        """Retry the read on a daemon thread, one at a time, while the file is unreadable."""
+        with self._lock:
+            if not self._unreadable or self._reloading:
+                return
+            self._reloading = True
+
+        def _reload() -> None:
+            try:
+                self.readable()
+            finally:
+                with self._lock:
+                    self._reloading = False
+
+        threading.Thread(target=_reload, name="revoked-nonce-reload", daemon=True).start()
 
     def _persist(self) -> bool:
         """Write the denylist; False when it could not be stored (the record stays in memory)."""
@@ -1308,6 +1329,9 @@ def token_lineage(data: object) -> str:
     return ",".join(part for part in (token_family(data), token_ancestors(data)) if part)
 
 
+#: The refusal reason while the family denylist file cannot be read.
+FAMILY_STATE_UNAVAILABLE = "session revocation state unavailable"
+
 #: Margin on a family record's lifetime past ``MAX_REFRESH_TTL_SECS``. A rotation
 #: checks the family in memory just before it mints, with no await between, so a
 #: chain token minted after the check predates the record by no more than the instant
@@ -1319,15 +1343,19 @@ def credential_family_refusal(family: str, ancestors: str = "") -> str:
     """Why a credential of *family* descending from *ancestors* is refused, or ``""``.
 
     Revoking any family in the lineage ends the credential. Fails closed while the
-    denylist file cannot be read (``readable`` retries the read), so a refresh chain the
-    owner ended cannot rotate on an empty reading of it.
+    denylist file cannot be read (a background thread retries the read), so a refresh
+    chain the owner ended cannot rotate on an empty reading of it.
     """
     lineage = [part for part in (family, *ancestors.split(",")) if part]
     if not lineage:
         return ""
     store = _get_revoked_store()
-    if not store.readable():
-        return "session revocation state unavailable"
+    # Memory only: this runs on the event loop for every family-bearing credential, so
+    # the recovery read goes to a background thread and the credential is refused until
+    # it lands.
+    if not store.read_ok_in_memory():
+        store.reload_in_background()
+        return FAMILY_STATE_UNAVAILABLE
     if any(store.is_revoked(_FAMILY_KEY_PREFIX + part) for part in lineage):
         return "session revoked"
     return ""

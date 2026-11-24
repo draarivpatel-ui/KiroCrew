@@ -337,6 +337,64 @@ async def test_an_unreadable_denylist_refuses_a_family_chain(tmp_path, monkeypat
     assert validate_refresh_token(refresh)[2] == "session revocation state unavailable"
 
 
+def test_the_family_check_never_reads_the_store_file_on_the_calling_thread(
+    tmp_path, monkeypatch
+) -> None:
+    """An unreadable denylist is retried on a background thread; the caller (the event
+    loop) is refused at once and admitted once that read lands."""
+    import threading
+
+    from kiro_crew.testing.wait import wait_until
+
+    unreadable = tmp_path / "unreadable-store"
+    unreadable.mkdir()
+    store = _use_revoked_store(monkeypatch, unreadable)
+    readers: list[str] = []
+    real_load = store._load
+
+    def _recording_load() -> bool:
+        readers.append(threading.current_thread().name)
+        return real_load()
+
+    monkeypatch.setattr(store, "_load", _recording_load)
+    from kiro_crew.dashboard.token_auth_tokens import credential_family_refusal
+
+    assert credential_family_refusal("fam") == "session revocation state unavailable"
+    wait_until(lambda: readers and not store._reloading, describe=lambda: readers)
+    assert threading.current_thread().name not in readers
+    unreadable.rmdir()
+    wait_until(lambda: credential_family_refusal("fam") == "", describe=lambda: readers)
+    assert threading.current_thread().name not in readers
+
+
+@pytest.mark.asyncio
+async def test_logout_revokes_the_chain_while_the_family_denylist_is_unreadable(
+    tmp_path, monkeypatch, refresh_state
+) -> None:
+    """The chain is authentic when only the family check failed, so logout still ends it."""
+    _access, refresh = await _exchange(generate_token("owner"))
+    chain_id = json.loads(_b64url_decode(refresh.split(".", 1)[0]))["chain_id"]
+    unreadable = tmp_path / "unreadable-store"
+    unreadable.mkdir()
+    _use_revoked_store(monkeypatch, unreadable)
+    app = web.Application()
+    app["port"] = int(PORT)
+    app["allowed_origins"] = {f"http://localhost:{PORT}"}
+    transport = MagicMock()
+    transport.get_extra_info = lambda key, default=None: (
+        ("203.0.113.9", 44444) if key == "peername" else default
+    )
+    request = make_mocked_request(
+        "POST",
+        "/api/auth/logout",
+        headers={"Host": f"localhost:{PORT}", "Cookie": f"{refresh_cookie_name(PORT)}={refresh}"},
+        app=app,
+        transport=transport,
+    )
+    await h.api_auth_logout(request)
+    assert refresh_state.is_chain_revoked(chain_id)
+
+
 @pytest.mark.asyncio
 async def test_a_revocation_during_a_rotation_mints_no_pair(monkeypatch) -> None:
     """The owner revokes after the chain validated and before the pair is minted."""
