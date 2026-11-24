@@ -21,6 +21,7 @@ from kiro_crew.sel import sel
 
 from .chunker import CHUNK_TOKEN_SIZE, MAX_CHUNKS_PER_FILE
 from .dedup import dedup_document
+from .folder_extraction_backfill import needs_extraction_backfill, release_unextracted_files
 from .ingestion import FileTooLargeError, run_to_completion
 from .kiroignore import KIROIGNORE_FILENAME
 from .kiroignore import load as load_kiroignore
@@ -483,7 +484,12 @@ class FolderWatcher:
         # whole event loop for that wait -- past the loop-stall watchdog on a slow
         # disk. The store's on-loop guard names this exact frame. The state comes
         # first because the walk reports which TRACKED files only the ignore
-        # patterns exclude (step 4 keeps those).
+        # patterns exclude (step 4 keeps those). Before it, files whose chunks were
+        # all stored with no extraction are released for a re-read, once per source
+        # and only while there is a pool to extract with.
+        if needs_extraction_backfill(props) and getattr(
+                getattr(self.pipeline, "extractor", None), "_pool", None):
+            await asyncio.to_thread(release_unextracted_files, self.store, source_id)
         existing = await asyncio.to_thread(self._load_state, source_id)
         screened: set[str] = set()
         pattern_ignored: set[str] = set()
