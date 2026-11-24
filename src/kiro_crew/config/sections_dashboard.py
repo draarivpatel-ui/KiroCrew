@@ -69,6 +69,9 @@ FEATURE_PREVIEW_FLAGS: tuple[str, ...] = (
     "dashboard_stale_wake",
     "explore",
     "folder_conductor",
+    # Has server behavior: kiro_crew.acp.kas_engine_subagents.kas_subagents_preview_on
+    # mounts the engine's sub-agent tool on a KAS chat's default agent.
+    "kas_subagents",
     "remote_crew_chat",
     "session_environments",
     "session_harness",
@@ -490,7 +493,9 @@ class DashboardConfig:
         default=15,
         metadata=_meta(
             "MCP Probe Timeout",
-            "Seconds to wait for MCP server handshake during probe (5-120).",
+            "Seconds to wait for an MCP server to answer during a probe (5-120). "
+            "A server that runs on this computer gets four times as long, up to "
+            "120 seconds, because the probe has to start it first.",
         ),
     )
     loop_stall_exit_after_secs: int | None = field(
@@ -649,6 +654,14 @@ class DashboardConfig:
             "Tail-only Fork",
             "When forking, keep only the messages after the chosen point. The "
             "earlier messages are dropped.",
+        ),
+    )
+    fork_inherits_pin: bool = field(
+        default=True,
+        metadata=_meta(
+            "Pin forks of pinned sessions",
+            "A fork of a pinned session is pinned too, so it stays beside the "
+            "original. When off, forks start unpinned.",
         ),
     )
     auto_open_browser: bool = field(
