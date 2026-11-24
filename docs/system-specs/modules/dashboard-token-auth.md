@@ -212,12 +212,14 @@ goes to the owner of its responsibility:
 `base64url(payload).base64url(HMAC-SHA256-signature)` where payload is compact JSON:
 
 ```json
-{"sub":"U1234ABCD","exp":1711000300.0,"session_exp":1711003600.0,"iat":1711000000.0,"nonce":"…","gen":0,"kind":"session"}
+{"sub":"U1234ABCD","exp":1711000300.0,"session_exp":1711003600.0,"iat":1711000000.0,"nonce":"…","gen":0,"fam_v":"1","kind":"session"}
 ```
 
-`generate_token` always emits these six claims: `nonce` makes each token distinct,
-and `gen` is the revocation generation `validate_token` compares against the persisted
-value. `app`, `prompt`, `peer_key` and the scoping claims below are added only when set.
+`generate_token` always emits these seven claims: `nonce` makes each token distinct,
+`gen` is the revocation generation `validate_token` compares against the persisted
+value, and `fam_v` marks a token whose credential family `kirocrew logout --link` can
+revoke (see *Credential families*). `app`, `prompt`, `peer_key` and the scoping claims
+below are added only when set.
 
 A token that carries a `prompt` is capped at `LINK_TOKEN_MAX_CHARS` (3,000)
 characters. The prompt is signed into the URL as ASCII-escaped JSON, so a long or
