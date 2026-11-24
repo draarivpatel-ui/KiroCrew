@@ -318,7 +318,7 @@ exchange opened and that session's chain, while revoking the child ends only
 the child and what it opened. `kirocrew logout --link
 <url or token>` posts `{"link": ...}` to `/api/logout` (loopback or the
 same-user socket, plus `X-Local-Secret`, like the plain logout), and
-`revoke_credential_family` records `family:<id>` in `RevokedNonceStore` until
+`revoke_token_family` records `family:<id>` in `RevokedNonceStore` until
 `MAX_REFRESH_TTL_SECS` plus an hour from now. `validate_token` refuses a link or session of
 that family or descended from it on both paths, and `validate_refresh_token`
 refuses its chains, with reason `session revoked`; every other session stays

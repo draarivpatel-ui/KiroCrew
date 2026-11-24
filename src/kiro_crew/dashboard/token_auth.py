@@ -1112,7 +1112,7 @@ def token_auth_middleware(
                 _owner_minted = str(data.get(OWNER_MINT_CLAIM, "")) == "1"
                 _link_nonce = str(data.get("nonce", ""))
                 # The credential family: this link, the session it becomes and its
-                # refresh chain end together (``revoke_credential_family``), and so
+                # refresh chain end together (``revoke_token_family``), and so
                 # do they when a family it descends from ends.
                 _family = token_family(data)
                 _ancestors = token_ancestors(data)
@@ -1641,7 +1641,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         revoke_access_cookie,
         revoke_all_sessions,
         revoke_all_sessions_async,
-        revoke_credential_family,
+        revoke_token_family,
         token_embed_parent_port,
         token_owner_minted_unverified,
         try_consume,

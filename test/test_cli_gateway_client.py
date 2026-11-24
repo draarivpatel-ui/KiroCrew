@@ -266,7 +266,7 @@ class TestLogout:
         revoke_family = MagicMock()
         monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
         monkeypatch.setattr(
-            "kiro_crew.dashboard.token_auth_tokens.revoke_credential_family", revoke_family
+            "kiro_crew.dashboard.token_auth_tokens.revoke_token_family", revoke_family
         )
         status, body = await self._post_logout_body(monkeypatch, raw_body)
         revoke_all.assert_not_called()
@@ -280,7 +280,7 @@ class TestLogout:
         revoke_family = MagicMock()
         monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
         monkeypatch.setattr(
-            "kiro_crew.dashboard.token_auth_tokens.revoke_credential_family", revoke_family
+            "kiro_crew.dashboard.token_auth_tokens.revoke_token_family", revoke_family
         )
         status, body = await self._post_logout_body(
             monkeypatch, b'{"link": "http://[::1/?token=x"}'

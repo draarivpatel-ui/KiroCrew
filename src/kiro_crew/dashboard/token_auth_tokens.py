@@ -685,7 +685,7 @@ def validate_token(token: str, *, use_session_exp: bool = False) -> tuple[bool, 
         if not valid:
             return False, "", reason
     # The owner ended this credential family, or one it descends from
-    # (``revoke_credential_family``): the link itself and every session descended from it,
+    # (``revoke_token_family``): the link itself and every session descended from it,
     # on both paths.
     family_refusal = credential_family_refusal(token_family(data), token_ancestors(data))
     if family_refusal:
@@ -1333,7 +1333,7 @@ def credential_family_refusal(family: str, ancestors: str = "") -> str:
     return ""
 
 
-def revoke_credential_family(token: str) -> bool:
+def revoke_token_family(token: str) -> bool:
     """End the link *token* and every session and refresh chain it minted.
 
     Only the signature is checked: the link's own click window and session may have

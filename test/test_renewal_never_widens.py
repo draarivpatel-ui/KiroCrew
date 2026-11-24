@@ -3,7 +3,7 @@
 An app token exchanged through ``?token=`` gets no refresh chain, so a rotation cannot
 turn it into a session without its ``app`` claim. A rotation carries every bounding
 claim its chain has onto both halves of the new pair. A link, the sessions it opened
-and their rotations share one credential family, which ``revoke_credential_family``
+and their rotations share one credential family, which ``revoke_token_family``
 (``kirocrew logout --link``) ends together without touching any other session. A child
 link a session lends a phone is a family of its own that descends from the lender's, so
 revoking the lender ends it too, and revoking it ends only what it opened. ``kirocrew
@@ -54,9 +54,9 @@ from kiro_crew.dashboard.token_auth import (
 PORT = "5476"
 
 
-def revoke_credential_family(token: str) -> bool:
+def revoke_token_family(token: str) -> bool:
     # Imported per call, so on a tree without it each test fails on its own.
-    from kiro_crew.dashboard.token_auth_tokens import revoke_credential_family as revoke
+    from kiro_crew.dashboard.token_auth_tokens import revoke_token_family as revoke
 
     return revoke(token)
 
@@ -218,7 +218,7 @@ async def test_revoking_a_link_ends_it_its_sessions_and_their_refresh_chains() -
     rotated_access, rotated_refresh = await _rotate(refresh)
     other_access, other_refresh = await _exchange(generate_token("owner"))
 
-    assert revoke_credential_family(link) is True
+    assert revoke_token_family(link) is True
 
     assert validate_token(link)[0] is False
     for session in (access, rotated_access):
@@ -249,7 +249,7 @@ async def test_revoking_the_lender_ends_the_child_its_session_and_rotated_chain(
         assert (_claims(token)["family"], _claims(token)["ancestors"]) == (child_nonce, nonce)
     assert validate_token(child)[0] is True
 
-    assert revoke_credential_family(link) is True
+    assert revoke_token_family(link) is True
 
     assert validate_token(child)[0] is False
     assert validate_token(grandchild)[0] is False
@@ -266,7 +266,7 @@ async def test_revoking_a_child_link_leaves_the_lending_session_and_its_chain() 
     child = _lend(carried, ttl)
     child_access, child_refresh = await _exchange(child)
 
-    assert revoke_credential_family(child) is True
+    assert revoke_token_family(child) is True
 
     assert validate_token(child)[0] is False
     assert validate_token(child_access, use_session_exp=True)[0] is False
@@ -288,7 +288,7 @@ async def test_a_rotation_rechecks_every_family_its_chain_descends_from(monkeypa
 
     def _validate_then_revoke(token: str):
         result = real_validate(token)
-        revoke_credential_family(link)
+        revoke_token_family(link)
         return result
 
     monkeypatch.setattr(h, "validate_refresh_token", _validate_then_revoke)
@@ -299,8 +299,8 @@ async def test_a_rotation_rechecks_every_family_its_chain_descends_from(monkeypa
 
 def test_a_forged_or_foreign_token_revokes_nothing() -> None:
     link = generate_token("owner")
-    assert revoke_credential_family(link + "x") is False
-    assert revoke_credential_family("not-a-token") is False
+    assert revoke_token_family(link + "x") is False
+    assert revoke_token_family("not-a-token") is False
     assert validate_token(link)[0] is True
 
 
@@ -314,7 +314,7 @@ def _unwritable_store_path(tmp_path: Path) -> Path:
 def test_a_revocation_the_store_cannot_write_is_not_reported_done(tmp_path, monkeypatch) -> None:
     _use_revoked_store(monkeypatch, _unwritable_store_path(tmp_path))
     with pytest.raises(OSError):
-        revoke_credential_family(generate_token("owner"))
+        revoke_token_family(generate_token("owner"))
 
 
 def test_a_per_session_logout_the_store_cannot_write_is_not_reported_done(
@@ -346,7 +346,7 @@ async def test_a_revocation_during_a_rotation_mints_no_pair(monkeypatch) -> None
 
     def _validate_then_revoke(token: str):
         result = real_validate(token)
-        revoke_credential_family(link)
+        revoke_token_family(link)
         return result
 
     monkeypatch.setattr(h, "validate_refresh_token", _validate_then_revoke)

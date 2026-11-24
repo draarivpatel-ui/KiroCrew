@@ -1144,7 +1144,7 @@ async def _logout_link(request: web.Request, link: str) -> web.Response:
     """Revoke one link's credential family for an already-authorized ``/api/logout``."""
     from urllib.parse import parse_qs, urlsplit
 
-    from kiro_crew.dashboard.token_auth_tokens import revoke_credential_family
+    from kiro_crew.dashboard.token_auth_tokens import revoke_token_family
 
     token = link.strip()
     try:
@@ -1156,7 +1156,7 @@ async def _logout_link(request: web.Request, link: str) -> web.Response:
             status=400,
         )
     try:
-        revoked = await asyncio.to_thread(revoke_credential_family, token)
+        revoked = await asyncio.to_thread(revoke_token_family, token)
     except OSError:
         logger.warning("logout --link failed: could not persist the revocation", exc_info=True)
         return web.json_response(

@@ -1037,7 +1037,7 @@ def generate_refresh_token(
         payload_dict["owner_mint"] = "1"
     if family:
         # The link this chain descends from (``token_auth_tokens.FAMILY_CLAIM``), carried
-        # across rotation so ``revoke_credential_family`` ends the chain with its link.
+        # across rotation so ``revoke_token_family`` ends the chain with its link.
         payload_dict["family"] = family
     if ancestors:
         # The families that link descends from (``token_auth_tokens.ANCESTORS_CLAIM``),
