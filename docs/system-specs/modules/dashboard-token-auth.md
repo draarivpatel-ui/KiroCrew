@@ -327,7 +327,8 @@ same-user socket, plus `X-Local-Secret`, like the plain logout), which answers
 `{"ok": true, "scope": "link"}`. A gateway older than `--link` ignores the body,
 revokes every session and answers a bare `{"ok": true}`, so on an ok answer
 without `scope: link` the CLI warns that every dashboard session ended, names a
-gateway restart as the way to get per-link revocation, and exits 1. The route's
+gateway restart as the way to get per-link revocation, and exits 0, since a
+revocation did happen. The route's
 `revoke_token_family` records `family:<id>` in `RevokedNonceStore` until
 `MAX_REFRESH_TTL_SECS` plus an hour from now. `validate_token` refuses a link or session of
 that family or descended from it on both paths, and `validate_refresh_token`

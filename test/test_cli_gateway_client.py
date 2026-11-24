@@ -89,7 +89,7 @@ class TestLogout:
         """A bare ``{"ok": true}`` to ``--link`` means a pre-``--link`` gateway ended every session.
 
         Such a gateway ignores the body, so the CLI must say what really happened
-        and exit non-zero instead of claiming only that link ended.
+        instead of claiming only that link ended. It exits 0: the revocation did happen.
         """
         monkeypatch.setattr(
             "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
@@ -103,9 +103,7 @@ class TestLogout:
         mock_resp.__exit__ = MagicMock(return_value=False)
 
         with patch("kiro_crew.cli_server.loopback_urlopen", return_value=mock_resp):
-            with pytest.raises(SystemExit) as exited:
-                _logout(5476, "http://127.0.0.1:5476?token=abc.def")
-        assert exited.value.code == 1
+            _logout(5476, "http://127.0.0.1:5476?token=abc.def")
         out, err = capsys.readouterr()
         assert out == ""
         assert "predates `kirocrew logout --link`" in err

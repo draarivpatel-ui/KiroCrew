@@ -433,7 +433,8 @@ def _logout(port: int, link: str | None = None) -> None:
                     "(`kirocrew restart`) to get per-link revocation.",
                     file=sys.stderr,
                 )
-                sys.exit(1)
+                # Exit 0: a revocation did happen, only a wider one than asked for.
+                return
             if data.get("ok"):
                 print(
                     "✅ That link and every session it opened are revoked."
