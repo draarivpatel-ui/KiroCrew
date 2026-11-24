@@ -441,6 +441,11 @@ MAX_SESSION_TTL_SECS = 20 * 3600  # 20 hours
 #: Signed on every token this gateway mints: its family reaches what it opens, so
 #: :func:`revoke_token_family` may revoke it. A token without it predates families.
 FAMILY_MARKER_CLAIM = "fam_v"
+#: Longest token :func:`generate_token` mints with a ``prompt`` claim. Slack splits
+#: a message line at about 4,000 bytes, which cuts a longer link: the cut token
+#: fails its signature and the link signs nobody in. 3,000 leaves room for the
+#: dashboard origin and the message text around the link.
+LINK_TOKEN_MAX_CHARS = 3000
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -613,6 +618,20 @@ def generate_token(
                 payload_dict[k] = v
     payload = json.dumps(payload_dict, separators=(",", ":")).encode()
     encoded_payload = _b64url_encode(payload)
+    # A signature is 43 characters plus the dot.
+    token_len = len(encoded_payload) + 44
+    if prompt and token_len > LINK_TOKEN_MAX_CHARS:
+        # A link this long is cut when it is posted, and a cut link signs nobody
+        # in. Drop the prompt rather than shorten it: a cut-down message sent as
+        # the person's first turn says something they did not write.
+        del payload_dict["prompt"]
+        logger.warning(
+            "link prompt dropped: the token would be %d characters (cap %d)",
+            token_len,
+            LINK_TOKEN_MAX_CHARS,
+        )
+        payload = json.dumps(payload_dict, separators=(",", ":")).encode()
+        encoded_payload = _b64url_encode(payload)
     signature = _sign(payload)
     return f"{encoded_payload}.{signature}"
 
@@ -1065,8 +1084,9 @@ def validate_app_secret(app_name: str, provided_secret: str) -> bool:
 
     The authority is the owner-enable marker ``<crew-home>/host-exec-grants/{app_name}``
     (``apps.host_exec_grants``): a sealed, top-level directory only the unsandboxed
-    gateway writes, on an owner-authenticated enable or first owner registration,
-    and every disable and uninstall revokes. Files under the agent-writable
+    gateway writes, on an owner-authenticated enable or owner registration
+    (dashboard-token-auth, "Who can mint one"), and every disable and uninstall
+    revokes. Files under the agent-writable
     ``apps/{app_name}/`` (``installed.json``, ``app.json``) are never enough. With the
     marker present, the secret is compared in constant time against the gateway's
     own record (:func:`read_app_secret`), which no sandbox can read.
