@@ -986,6 +986,17 @@ is incomplete. The usual `Error: Task N/M failed` notice and failure lesson foll
 resume (`execute_plan`) runs the step again. Pinned by
 `test/test_taskrunner_status_file.py`.
 
+A step that names no status file can still say it did not finish. When its turn
+succeeds, `task_executor.execute_single_task` reads the result with
+`task_step_ask.step_ask` before the commit and the review: a complete
+`[OPTIONS: ...]` trailer, or a last paragraph saying the step is blocked or
+incomplete, is stopping, or cannot finish, is a question no one reads live. The
+step returns to `PENDING` with `task.error = "Waiting on input: <question>"`, the
+run is `paused` with that question in `run.error`, a `Task N needs input` notice
+names it, and `_try_replan` plans nothing for a `paused` run (nor for a denied
+approval's pause), so dependents never start. The person edits the step with the
+answer and resumes. Pinned by `test/test_task_step_ask.py`.
+
 ## Test verification
 
 Execution and verification are separate outcomes. `TaskStatus.PASSED` says a

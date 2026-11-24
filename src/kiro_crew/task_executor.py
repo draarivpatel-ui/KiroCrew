@@ -99,6 +99,7 @@ from kiro_crew.task_models import (
 )
 from kiro_crew.task_planner import group_parallel_tasks
 from kiro_crew.task_status_file import fail_on_declared_failure
+from kiro_crew.task_step_ask import step_ask
 from kiro_crew.tracing import surfaces as trace_surfaces
 
 if TYPE_CHECKING:
@@ -481,6 +482,22 @@ async def execute_single_task(
         **_exec_kw,
     )
     run.last_task_time = _time.time()
+
+    ask = step_ask(task.result) if success else ""
+    if ask:
+        # The step stopped on a question no one reads live: pause, as a denied
+        # approval does, so its dependents never start on its missing work.
+        task.status = TaskStatus.PENDING
+        task.error = f"Waiting on input: {ask}"
+        run.status = "paused"
+        run.error = f"Task {task.index} is waiting on input — paused: {ask}"
+        await on_notify(
+            f"Task {task.index} needs input",
+            f"{task.title}\n{ask}\nEdit the task with the answer, then Resume.",
+            run=run,
+        )
+        task.finished_at = _time.time()
+        return False
 
     if success:
         committed = commit_failed = False
