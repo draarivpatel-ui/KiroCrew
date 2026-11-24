@@ -263,12 +263,7 @@ differently:
 - `no_refresh`: no refresh chain is issued at the token→session exchange, and any
   refresh cookie already held for this port is expired. `session_exp` therefore
   becomes a real ceiling instead of a starting value. Available for the
-  phone-access QR by opting out of `dashboard.qr_session_until_restart`, and on
-  any `GET /api/token/local` mint that passes `no_refresh=1`. No caller in this
-  repository passes it: a `kirocrew token --ttl` link's `session_exp` stays a
-  starting value and the session renews, as do the chat-channel and
-  mobile-link mints. Making a short `--ttl` a session ceiling by default would
-  change a documented default and needs an RFC.
+  phone-access QR by opting out of `dashboard.qr_session_until_restart`.
 - `boot`: the session is scoped to the gateway PROCESS that minted it
   (`boot_id.current_boot_id`, a per-process value that is never persisted).
   Validation rejects a mismatch on both the link and the cookie path, and the

@@ -6,9 +6,7 @@ claim its chain has onto both halves of the new pair. A link, the sessions it op
 and their rotations share one credential family, which ``revoke_token_family``
 (``kirocrew logout --link``) ends together without touching any other session. A child
 link a session lends a phone is a family of its own that descends from the lender's, so
-revoking the lender ends it too, and revoking it ends only what it opened. ``kirocrew
-token --ttl`` below the default asks for a link whose TTL is a ceiling: that half lives
-in ``test_cli_token.py``.
+revoking the lender ends it too, and revoking it ends only what it opened.
 """
 
 from __future__ import annotations
@@ -478,33 +476,3 @@ async def test_revoking_a_link_minted_before_families_is_refused(monkeypatch, fa
     assert (resp.status, body["code"]) == (400, "legacy_link")
     assert "kirocrew logout" in body["error"]
     assert validate_token(link)[0] is True
-
-
-# -- a caller can ask /api/token/local for a link whose TTL is a ceiling ---------------
-
-
-@pytest.mark.asyncio
-async def test_token_local_no_refresh_mints_a_link_that_gets_no_refresh_chain(
-    monkeypatch, fake_sel
-) -> None:
-    from kiro_crew import member_memory_auth as auth
-
-    monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
-    monkeypatch.setattr(auth, "_request_peer_pid", lambda _request: 4242)
-    monkeypatch.setattr(auth.platform_compat, "get_process_start_id", lambda pid: "synthetic-start")
-    monkeypatch.setattr(auth, "_verified_host_process", lambda pid: pid == 4242)
-    monkeypatch.setattr(auth, "_gateway_spawned_app_backend", lambda _pid: None)
-    resp = await core_mod.api_token_local(
-        _req(
-            app={"local_secret": "right", "state": SimpleNamespace(owner_id="owner-1")},
-            headers={"X-Local-Secret": "right"},
-            query={"ttl": "10m", "no_refresh": "1"},
-        )
-    )
-    link = json.loads(resp.body)["token"]
-    assert _claims(link)["no_refresh"] == "1"
-    resp = await token_auth_middleware()(
-        _make_request(query={"token": link}, remote="10.0.0.8"), _ok_handler
-    )
-    assert resp.status == 200
-    assert _live_refresh_cookies(resp) == []
