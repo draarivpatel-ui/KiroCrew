@@ -88,6 +88,8 @@ type AppInfo = Pick<RegistryApp, '_registry' | 'provenance'> & {
   browserSitesGrant?: { approved: string[]; staged: string[] }
   /** `permissions.kiroOperations` the owner approved, and the ones waiting; absent when undeclared. */
   kiroOperationsGrant?: { approved: string[]; staged: string[] }
+  /** `permissions.browserRecipes` the owner approved, and the ones waiting, as grant entries; absent when undeclared. */
+  browserRecipesGrant?: { approved: string[]; staged: string[] }
   /** `permissions.browser` verbs the owner approved, the ones waiting, and whether the `app_browser_sdk` preview is on; absent when undeclared. */
   browserGrant?: { approved: string[]; staged: string[]; preview: boolean }
   managed?: string

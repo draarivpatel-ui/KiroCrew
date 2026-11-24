@@ -75,6 +75,7 @@ _ALLOWLIST: dict[str, tuple[str, tuple[str, ...]]] = {
     "set_files": ("_local_set_files", ("expression", "files")),
     "chooser_files": ("_local_chooser_files", ("x", "y", "files")),
     "drop_files": ("_local_drop_files", ("x", "y", "files")),
+    "recipe_click": ("_local_recipe_click", ("x", "y")),
 }
 
 #: The world :func:`_local_js_isolated` evaluates in: the top frame's own isolated
@@ -451,6 +452,16 @@ def _own_frame(helpers: Any, frame_id: str) -> bool:
 _FRAME_NODES = frozenset({"IFRAME", "FRAME", "OBJECT", "EMBED", "PORTAL", "FENCEDFRAME"})
 
 
+def _local_recipe_click(helpers: Any, x: float, y: float) -> Any:
+    """Click only a top-document point, hit-tested through closed shadow roots."""
+    x, y = int(x), int(y)
+    tree = helpers.cdp("Page.getFrameTree").get("frameTree") or {}
+    top = (tree.get("frame") or {}).get("id")
+    if not top or not _drop_point_is_top(helpers, top, x, y):
+        return {"ok": False, "code": "frame_refused"}
+    return helpers.click_at_xy(x, y)
+
+
 def _local_drop_files(helpers: Any, x: float, y: float, files: Any) -> dict[str, Any]:
     """Drop *files* (gateway-staged paths) at ``(x, y)``, pressing nothing.
 
@@ -689,6 +700,7 @@ _LOCAL: dict[str, Callable[..., Any]] = {
     "_local_set_files": _local_set_files,
     "_local_chooser_files": _local_chooser_files,
     "_local_drop_files": _local_drop_files,
+    "_local_recipe_click": _local_recipe_click,
     "_local_frame_owner_count": _local_frame_owner_count,
     "_local_closed_secret_count": _local_closed_secret_count,
 }

@@ -1,10 +1,12 @@
-import { EyeOff, Globe, KeyRound, Monitor, MessagesSquare, ShieldAlert, Webhook } from 'lucide-react'
+import { EyeOff, Globe, KeyRound, Monitor, MessagesSquare, MousePointerClick, ShieldAlert, Webhook } from 'lucide-react'
 import { i18nT } from '../i18n/t'
 import { desktopCapabilityLine, knownDesktopCapabilities, type DesktopCapability } from '../components/appstore/desktopCapabilities'
 import { browserVerbLine, knownBrowserVerbs, type BrowserVerb } from '../components/appstore/browserVerbs'
 import { usePreviewFlag } from '../hooks/usePreviewFlag'
 import { PREVIEW_APP_BROWSER_SDK } from '../utils/previewFlags'
 import { chatLaunchLine, chatLaunchScopeLine, knownChatLaunch } from '../components/appstore/chatLaunch'
+import { recipeLine } from '../components/appstore/browserRecipes'
+import { BrowserRecipeList, type BrowserRecipeItem } from '../components/appstore/BrowserRecipeList'
 
 export { browserVerbLine, knownBrowserVerbs, knownDesktopCapabilities }
 
@@ -268,6 +270,53 @@ export function KiroOperationsBox({ grant }: { grant?: { approved: string[]; sta
       </div>
       <div className="mt-1.5 text-[11px] text-muted">
         {i18nT('pages.appDetailPage.session_approval_manifest_key')}: <code>kiroOperations</code>
+      </div>
+    </div>
+  )
+}
+
+/** Stored grant entries as list items; an entry that does not parse is left out. */
+function recipeItems(entries: string[], staged?: string[]): BrowserRecipeItem[] {
+  return entries.flatMap(entry => {
+    const line = recipeLine(entry)
+    return line ? [{ key: entry, line, staged: staged?.includes(entry) }] : []
+  })
+}
+
+/** The approval notice's row for recipes an update added or changed, in the same words as the card. */
+export function StagedBrowserRecipes({ label, entries }: { label: string; entries: string[] }) {
+  if (entries.length === 0) return null
+  // Approving sends every entry, so one that does not read as a recipe still shows, as stored.
+  const unread = entries.filter(entry => !recipeLine(entry))
+  return (
+    <div>
+      <div className="text-[13px]">{label}</div>
+      <div className="mt-1 flex flex-col gap-1" data-testid="staged-browser-recipes">
+        <BrowserRecipeList items={recipeItems(entries)} />
+        {unread.map(entry => (
+          <code key={entry} className="max-w-full break-all bg-bg-elevated border border-border px-1.5 py-0.5 rounded text-[11px] text-text">{entry}</code>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+/** `permissions.browserRecipes`: every declared recipe as it runs, the held-back ones marked. */
+export function BrowserRecipesBox({ grant }: { grant?: { approved: string[]; staged: string[] } }) {
+  const items = recipeItems([...(grant?.approved || []), ...(grant?.staged || [])], grant?.staged)
+  if (items.length === 0) return null
+  return (
+    <div className="rounded-md border border-border px-2.5 py-2" data-testid="browser-recipes">
+      <div className="flex items-start gap-2 text-text">
+        <MousePointerClick size={13} className="mt-[2px] shrink-0 text-muted" />
+        <div className="flex min-w-0 flex-col gap-1">
+          <span>{i18nT('pages.appDetailPage.browser_recipes_card_heading')}</span>
+          <BrowserRecipeList items={items} testIdPrefix="browser-recipe-" />
+          <p className="text-[11px] text-muted leading-relaxed">{i18nT('pages.appDetailPage.browser_recipes_card_note')}</p>
+        </div>
+      </div>
+      <div className="mt-1.5 text-[11px] text-muted">
+        {i18nT('pages.appDetailPage.session_approval_manifest_key')}: <code>browserRecipes</code>
       </div>
     </div>
   )

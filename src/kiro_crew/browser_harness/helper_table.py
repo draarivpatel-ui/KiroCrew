@@ -47,4 +47,5 @@ HELPERS: Mapping[str, tuple[str, ...]] = {
     "set_files": ("expression", "files"),
     "chooser_files": ("x", "y", "files"),
     "drop_files": ("x", "y", "files"),
+    "recipe_click": ("x", "y"),
 }

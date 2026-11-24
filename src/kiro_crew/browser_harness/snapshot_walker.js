@@ -1020,6 +1020,38 @@
     return { content: parts.join("\n\n"), skippedFrames: scan.unreadable - scan.deep, deepRoots: scan.deep };
   }
 
+  // App recipes (`browser_harness/recipes.py`). An embedded document takes input with
+  // no top-document event, and a custom element with no readable shadow root may hide
+  // one, so neither counts as part of the matched element.
+  var RC_EMB = /^(IFRAME|FRAME|OBJECT|EMBED)$/;
+  function rcNo(code) { return { ok: false, code: code }; }
+  function rcOk(el, n) {
+    if (!n || RC_EMB.test(n.tagName) || (n !== el && /-/.test(n.tagName || "") && !n.shadowRoot)) return false;
+    // Up the composed tree: a shadow root's parent is its host.
+    for (; n; n = n.parentNode || n.host) if (n === el) return true;
+    return false;
+  }
+  // The first match in the top document, shown inside the viewport, and the element
+  // actually drawn at its centre (through open shadow roots, which document hit
+  // testing retargets to their host). Never scrolls, reads no page text, never a
+  // password box. With *arm*, the capture guard below watches this element.
+  function rcFind(sel, arm) {
+    var el;
+    if (probeSelectorBlocked(sel)) return rcNo("bad_selector");
+    try { el = document.querySelector(String(sel)); } catch (e) { return rcNo("bad_selector"); }
+    if (!el) return rcNo("not_found");
+    if (inputType(el) === "password") return rcNo("password_field");
+    if (RC_EMB.test(el.tagName)) return rcNo("covered");
+    var r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (!visible(el) || !(r.width > 0 && r.height > 0) || x < 0 || y < 0 || x > innerWidth || y > innerHeight) return rcNo("hidden");
+    var hit = document.elementFromPoint(x, y), d;
+    // A root that cannot hit-test makes the hit unknown: refused below.
+    while (hit && (d = hit.shadowRoot) && (d = d.elementFromPoint ? d.elementFromPoint(x, y) : null) !== hit) hit = d;
+    if (!rcOk(el, hit)) return rcNo("covered");
+    if (arm) window.__kcRA = { el: el, hit: false, blocked: false, at: Date.now() };
+    return { ok: true, x: x, y: y };
+  }
+
   var api = {
     // `cap`: the node budget left (the gateway walks cross-origin frames after this
     // document and hands each the rest). Same-origin frames are walked in place;
@@ -1456,6 +1488,36 @@
     // (`probeSelectorBlocked`): the gateway asks before a Harness helper runs one.
     selectorBlocked: function (selector) {
       return probeSelectorBlocked(selector);
+    },
+
+    recipeTarget: function (sel) {
+      return rcFind(sel, false);
+    },
+
+    // Arm, then the gateway's trusted click, then disarm. While armed (3 s at most,
+    // so the person's own input is never held), an event on anything but the armed
+    // element is stopped before its handlers and default action, and only a trusted
+    // click on it counts. The isolated world's window owns the arm.
+    recipeArm: function (sel) {
+      window.__kcRA = null;
+      if (window.__kcRG !== document) {
+        var g = function (ev) {
+          var a = window.__kcRA;
+          if (!a || Date.now() - a.at > 3000) return;
+          if (rcOk(a.el, ev.composedPath()[0])) {
+            if (ev.type === "click" && ev.isTrusted) a.hit = true;
+          } else { a.blocked = true; ev.preventDefault(); ev.stopImmediatePropagation(); }
+        };
+        "pointerdown mousedown pointerup mouseup click".split(" ").forEach(function (t) { addEventListener(t, g, true); });
+        window.__kcRG = document;
+      }
+      return rcFind(sel, true);
+    },
+
+    recipeDisarm: function () {
+      var a = window.__kcRA || {};
+      window.__kcRA = null;
+      return { hit: !!a.hit, blocked: !!a.blocked };
     },
 
     // Visible elements matching a CSS selector, as {t, x, y} (short text and the

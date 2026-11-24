@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from test_browser_harness_ops import FakeBrowser
 
-from kiro_crew.browser_harness import helper_worker, ops, upload
+from kiro_crew.browser_harness import helper_table, helper_worker, ops, upload
 
 
 @pytest.fixture
@@ -459,6 +459,41 @@ def test_a_folder_field_whose_page_navigated_after_the_set_is_filled() -> None:
     with pytest.raises(RuntimeError, match="context"):
         helper_worker._local_set_files(cdp, "W", ["/s/photos"])
     assert cdp.sent[-1][0] == "Runtime.releaseObject"
+
+
+@pytest.mark.parametrize(
+    ("tag", "frame", "allowed"),
+    [
+        ("DIV", "TOP", True),
+        ("IFRAME", "TOP", False),
+        ("FRAME", "TOP", False),
+        ("OBJECT", "TOP", False),
+        ("EMBED", "TOP", False),
+        ("PORTAL", "TOP", False),
+        ("FENCEDFRAME", "TOP", False),
+        ("DIV", "OTHER", False),
+    ],
+)
+def test_recipe_click_uses_the_browser_hit_test_before_clicking(
+    tag: str, frame: str, allowed: bool
+) -> None:
+    cdp = _Cdp([])
+    cdp.hit, cdp.drop_frame = tag, frame
+    reply = helper_worker._handle(
+        cdp, {"id": 1, "helper": "recipe_click", "kwargs": {"x": 3.9, "y": 4.8}}
+    )
+    assert reply["ok"] is True
+    assert helper_table.HELPERS["recipe_click"] == ("x", "y")
+    assert (
+        "DOM.getNodeForLocation",
+        {"x": 3, "y": 4, "includeUserAgentShadowDOM": True, "ignorePointerEventsNone": False},
+    ) in cdp.sent
+    if allowed:
+        assert cdp.clicked == [(3, 4)]
+        assert all(type(v) is int for v in cdp.clicked[0])
+    else:
+        assert reply["result"] == {"ok": False, "code": "frame_refused"}
+        assert cdp.clicked == []
 
 
 def test_the_drop_helper_drops_files_without_pressing() -> None:
