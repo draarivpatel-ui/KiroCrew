@@ -623,6 +623,13 @@ class TestLocalToken:
         assert minted["extra"] == {"owner_mint": "1"}
 
 
+def _bodyless_req(**kwargs):  # noqa: ANN202 -- the same stub type ``_req`` returns
+    """A logout request with no body, which is what ``kirocrew logout`` sends as ``{}``."""
+    req = _req(**kwargs)
+    req.can_read_body = False
+    return req
+
+
 class TestLogout:
     @pytest.mark.asyncio
     async def test_non_loopback_is_refused(self, monkeypatch, fake_sel) -> None:
@@ -662,7 +669,9 @@ class TestLogout:
         revoke = AsyncMock()
         monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke)
         resp = await core_mod.api_logout(
-            _req(remote="", app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+            _bodyless_req(
+                remote="", app={"local_secret": "right"}, headers={"X-Local-Secret": "right"}
+            )
         )
         assert resp.status == 200
         assert json.loads(resp.body) == {"ok": True}
@@ -683,7 +692,9 @@ class TestLogout:
             lambda _s: PeerCredResult.MISMATCH,
         )
         resp = await core_mod.api_logout(
-            _req(remote="", app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+            _bodyless_req(
+                remote="", app={"local_secret": "right"}, headers={"X-Local-Secret": "right"}
+            )
         )
         assert resp.status == 403
         assert json.loads(resp.body)["error"] == "loopback only"
@@ -700,7 +711,7 @@ class TestLogout:
 
         monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", _boom)
         resp = await core_mod.api_logout(
-            _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+            _bodyless_req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
         )
         assert resp.status == 500
         body = json.loads(resp.body)
@@ -713,7 +724,7 @@ class TestLogout:
         revoke = AsyncMock()
         monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke)
         resp = await core_mod.api_logout(
-            _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+            _bodyless_req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
         )
         assert resp.status == 200
         assert json.loads(resp.body) == {"ok": True}

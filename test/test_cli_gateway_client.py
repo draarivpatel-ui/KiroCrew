@@ -215,7 +215,7 @@ class TestLogout:
         revoke.assert_not_called()
 
     @staticmethod
-    async def _post_logout_body(monkeypatch, body: bytes):
+    async def _post_logout_body(monkeypatch, body: bytes | None):
         """Serve the real ``api_logout`` on loopback and POST *body* at it.
 
         The raw body goes straight at the route rather than through ``_logout``,
@@ -254,12 +254,52 @@ class TestLogout:
         assert (status, body["code"]) == (400, "invalid_link")
         revoke.assert_not_called()
 
+    @pytest.mark.parametrize(
+        "raw_body",
+        [b'{"link":"url"', b"[]", b'"url"', b"42", b"null", b"true", b" \t\n", b"\xff"],
+        ids=["malformed", "list", "string", "number", "null", "boolean", "whitespace", "encoding"],
+    )
     @pytest.mark.asyncio
-    async def test_a_body_with_no_link_key_still_revokes_every_session(self, monkeypatch):
+    async def test_an_invalid_logout_body_revokes_nothing(self, monkeypatch, raw_body):
+        """Only an object or an absent body can ask to end every session."""
+        revoke_all = AsyncMock()
+        revoke_family = MagicMock()
+        monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
+        monkeypatch.setattr(
+            "kiro_crew.dashboard.token_auth_tokens.revoke_credential_family", revoke_family
+        )
+        status, body = await self._post_logout_body(monkeypatch, raw_body)
+        revoke_all.assert_not_called()
+        revoke_family.assert_not_called()
+        assert (status, body["code"]) == (400, "invalid_logout_body")
+
+    @pytest.mark.asyncio
+    async def test_a_malformed_link_url_revokes_nothing(self, monkeypatch):
+        """A URL parser refusal is an invalid link, not an internal server error."""
+        revoke_all = AsyncMock()
+        revoke_family = MagicMock()
+        monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
+        monkeypatch.setattr(
+            "kiro_crew.dashboard.token_auth_tokens.revoke_credential_family", revoke_family
+        )
+        status, body = await self._post_logout_body(
+            monkeypatch, b'{"link": "http://[::1/?token=x"}'
+        )
+        revoke_all.assert_not_called()
+        revoke_family.assert_not_called()
+        assert (status, body["code"]) == (400, "invalid_link")
+
+    @pytest.mark.parametrize(
+        "raw_body",
+        [None, b"", b"{}", b'{"other": "value"}'],
+        ids=["absent", "empty", "empty-object", "unrelated-key"],
+    )
+    @pytest.mark.asyncio
+    async def test_a_body_with_no_link_key_still_revokes_every_session(self, monkeypatch, raw_body):
         """The omitted-key case keeps its meaning: end every dashboard session."""
         revoke = AsyncMock()
         monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke)
-        status, body = await self._post_logout_body(monkeypatch, b"{}")
+        status, body = await self._post_logout_body(monkeypatch, raw_body)
         assert (status, body) == (200, {"ok": True})
         revoke.assert_awaited_once()
 

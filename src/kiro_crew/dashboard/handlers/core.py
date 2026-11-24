@@ -1082,13 +1082,19 @@ async def api_logout(request: web.Request) -> web.Response:
     try:
         body = await request.json() if request.can_read_body else {}
     except (ValueError, TypeError):
-        body = {}
+        # Empty bodies still mean revoke-all; malformed non-empty bodies do not.
+        body = {} if not await request.read() else None
+    if not isinstance(body, dict):
+        return web.json_response(
+            {"error": "logout body must be a JSON object", "code": "invalid_logout_body"},
+            status=400,
+        )
     # Omitted and supplied are DIFFERENT asks, so an unusable value must not fall
     # through to the revoke-all below: no ``link`` key means "end every session",
     # a ``link`` key means "end exactly this one", and an empty, blank or
     # non-string value is neither. Widening it would make `kirocrew logout
     # --link ""` sign every session out while naming one.
-    if isinstance(body, dict) and "link" in body:
+    if "link" in body:
         link = body["link"]
         if not isinstance(link, str) or not link.strip():
             return web.json_response(
@@ -1141,8 +1147,14 @@ async def _logout_link(request: web.Request, link: str) -> web.Response:
     from kiro_crew.dashboard.token_auth_tokens import revoke_credential_family
 
     token = link.strip()
-    if "token=" in token:
-        token = (parse_qs(urlsplit(token).query).get("token") or [""])[0]
+    try:
+        if "token=" in token:
+            token = (parse_qs(urlsplit(token).query).get("token") or [""])[0]
+    except ValueError:
+        return web.json_response(
+            {"error": "not a dashboard link signed by this gateway", "code": "invalid_link"},
+            status=400,
+        )
     try:
         revoked = await asyncio.to_thread(revoke_credential_family, token)
     except OSError:

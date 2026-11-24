@@ -332,7 +332,10 @@ write is reported as not done, the same as a per-session logout
 (`RevokedNonceStore.revoke` answers False on a failed write as well as an
 unreadable file). The link
 needs only a valid signature, so an expired link still ends the sessions it
-opened. An unsigned value answers `400 invalid_link`; a record that could not
+opened. A blank, non-string, unparseable or unsigned link answers `400
+invalid_link`, and a body that is not a JSON object answers `400
+invalid_logout_body`; neither revokes anything, and only an empty body or an
+object without `link` revokes every session. A record that could not
 be stored answers `500 revocation_persist_failed`. A session minted before the
 claim existed is its own family: revoking its link ends only the link
 (`test_renewal_never_widens.py`).
