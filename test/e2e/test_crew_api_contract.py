@@ -45,7 +45,11 @@ def _params() -> list[object]:
 @pytest.fixture(scope="module")
 def gateway() -> Iterator[Gateway]:
     with _booted("minimal") as (handle, _client):
-        yield Gateway(handle)
+        booted = Gateway(handle)
+        try:
+            yield booted
+        finally:
+            booted.close()
 
 
 @pytest.mark.parametrize(("operation_id", "case"), _params())
