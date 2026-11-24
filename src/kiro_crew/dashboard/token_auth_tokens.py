@@ -1402,7 +1402,7 @@ def revoke_token_family(token: str) -> bool:
     ``MAX_REFRESH_TTL_SECS``, inside the record's lifetime by
     ``_FAMILY_RECORD_MARGIN_SECS``. Returns False for a token that is not a signed
     dashboard credential, and raises :class:`LegacyFamilyLink` for one without
-    :data:`FAMILY_MARKER_CLAIM`. Raises ``OSError`` when the denylist could not be
+    :data:`FAMILY_MARKER_CLAIM` or for a session with no :data:`FAMILY_CLAIM`. Raises ``OSError`` when the denylist could not be
     stored, like :func:`revoke_access_cookie`.
     """
     from kiro_crew.dashboard.refresh_tokens import MAX_REFRESH_TTL_SECS
@@ -1426,6 +1426,11 @@ def revoke_token_family(token: str) -> bool:
         # Minted before families: the sessions it opened carry no family, so a
         # record here would end the link alone while reporting them ended too.
         raise LegacyFamilyLink("this link predates per-link revocation")
+    if data.get("kind") == "session" and not data.get(FAMILY_CLAIM):
+        # A session rotated from a chain minted before families: it carries the
+        # marker, but its chain carries no family, so a record keyed on the
+        # session's own nonce would end it alone while the chain mints the next.
+        raise LegacyFamilyLink("this session's chain predates per-link revocation")
     family = token_family(data)
     if not family:
         return False

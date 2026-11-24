@@ -476,3 +476,25 @@ async def test_revoking_a_link_minted_before_families_is_refused(monkeypatch, fa
     assert (resp.status, body["code"]) == (400, "legacy_link")
     assert "kirocrew logout" in body["error"]
     assert validate_token(link)[0] is True
+
+
+@pytest.mark.asyncio
+async def test_revoking_a_session_rotated_from_a_chain_before_families_is_refused(
+    monkeypatch, fake_sel
+) -> None:
+    """After an upgrade such a session carries the marker but no family, so a record on
+    its own nonce would end it alone while its chain mints the next one."""
+    monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
+    pre_family_chain, _chain, _jti, _exp = generate_refresh_token("owner", boot=current_boot_id())
+    session, chain = await _rotate(pre_family_chain)
+    request = _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
+    request.can_read_body = True
+
+    async def _body() -> dict:
+        return {"link": session}
+
+    request.json = _body
+    resp = await core_mod.api_logout_link(request)
+    assert (resp.status, json.loads(resp.body)["code"]) == (400, "legacy_link")
+    assert validate_token(session, use_session_exp=True)[0] is True
+    assert (await _refresh(chain)).status == 200

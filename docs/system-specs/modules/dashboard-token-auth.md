@@ -334,7 +334,10 @@ and plain `kirocrew logout`, and exits 1. `/api/logout` ignores its body, as it
 always has. Every token this gateway mints carries the signed marker
 `fam_v` (`FAMILY_MARKER_CLAIM`); a link without it predates families, its
 sessions carry no family, and revoking it answers `400 legacy_link` pointing at
-plain `kirocrew logout` instead of reporting them revoked. The route's
+plain `kirocrew logout` instead of reporting them revoked. A session token with
+no `family` claim answers the same: after an upgrade, one rotated from a chain
+minted before families carries the marker, but its chain would mint the next
+session. The route's
 `revoke_token_family` records `family:<id>` in `RevokedNonceStore` until
 `MAX_REFRESH_TTL_SECS` plus an hour from now. `validate_token` refuses a link or session of
 that family or descended from it on both paths, and `validate_refresh_token`
