@@ -103,6 +103,7 @@ from kiro_crew.dashboard.token_auth_tokens import (  # noqa: F401  # re-export t
     bind_token_peer,
     check_token_peer,
     claims_an_app_unverified,
+    credential_family_refusal,
     generate_token,
     required_peer_key_unverified,
     requires_verified_peer_unverified,
@@ -1421,12 +1422,14 @@ def token_auth_middleware(
                     max_age=0,
                     path=REFRESH_COOKIE_PATH,
                 )
-            elif not app_name:
+            elif not app_name and not credential_family_refusal(_family):
                 # An app session gets no chain either: a rotation mints a plain
                 # session with no ``app`` claim, so one refresh would lift the app's
                 # scope. The app re-exchanges its secret when the session ends. A
                 # refresh cookie already in the browser is not this credential's, so
-                # unlike ``no_refresh`` it is left alone.
+                # unlike ``no_refresh`` it is left alone. The family is checked again
+                # because the owner may have ended it while the handler ran; nothing
+                # between this check and the mint below awaits.
                 try:
                     # The refresh chain inherits the boot binding. Without this
                     # the chain is the escape hatch: the access cookie would die
@@ -1594,6 +1597,7 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
     )
     from kiro_crew.dashboard.token_auth_tokens import (  # noqa: F401
         _FAMILY_KEY_PREFIX,
+        _FAMILY_RECORD_MARGIN_SECS,
         _REVOKED_NONCES_FILE,
         CONNECTOR_AUDIENCE,
         CONNECTOR_CREDENTIAL_REASON,
@@ -1613,7 +1617,6 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _token_pin_key,
         bind_token_ip,
         check_token_ip,
-        credential_family_revoked,
         extract_claims_from_token,
         extract_numeric_claim,
         extract_prompt_from_token,

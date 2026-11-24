@@ -88,8 +88,8 @@ class RevokedNonceStore:
     def revoke(self, nonce: str, session_exp: float) -> bool:
         """Record *nonce* as revoked until *session_exp*, evicting expired entries.
 
-        Returns False when the file could not be read, so the record is kept in memory only
-        (the next write after a successful re-read stores it). Callers run it off the loop.
+        Returns False when the file could not be read or written, so the record is kept in
+        memory only (the next write that lands stores it). Callers run it off the loop.
         """
         now = time.time()
         with self._lock:
@@ -100,8 +100,7 @@ class RevokedNonceStore:
                 self._revoked.pop(n, None)
         if not self.readable():
             return False
-        self._persist()
-        return True
+        return self._persist()
 
     def is_revoked(self, nonce: str) -> bool:
         """Return True if *nonce* is on the denylist and not yet past its floor."""
@@ -167,9 +166,12 @@ class RevokedNonceStore:
             self._unreadable = False
         return not self._unreadable
 
-    def _persist(self) -> None:
-        if self._state_path is None or self._unreadable:
-            return
+    def _persist(self) -> bool:
+        """Write the denylist; False when it could not be stored (the record stays in memory)."""
+        if self._state_path is None:
+            return True
+        if self._unreadable:
+            return False
         with self._io_lock:
             # Snapshot under _lock, then release it before any I/O (see the
             # class docstring).
@@ -209,6 +211,8 @@ class RevokedNonceStore:
                 os.replace(tmp, self._state_path)
             except OSError:
                 logger.warning("could not persist revoked-nonce store", exc_info=True)
+                return False
+        return True
 
 
 _revoked_store_singleton: RevokedNonceStore | None = None
@@ -682,8 +686,9 @@ def validate_token(token: str, *, use_session_exp: bool = False) -> tuple[bool, 
             return False, "", reason
     # The owner ended this credential family (``revoke_credential_family``): the link
     # itself and every session descended from it, on both paths.
-    if credential_family_revoked(token_family(data)):
-        return False, "", "session revoked"
+    family_refusal = credential_family_refusal(token_family(data))
+    if family_refusal:
+        return False, "", family_refusal
     return True, data.get("sub", ""), ""
 
 
@@ -1228,8 +1233,8 @@ def try_consume(token: str, session_exp: float = 0.0) -> bool:
 def revoke_access_cookie(token: str) -> bool:
     """Revoke a SINGLE access cookie by adding its nonce to the denylist.
 
-    Raises ``OSError`` when the denylist file could not be read, so the record
-    is in memory only and the caller must not report the logout as stored.
+    Raises ``OSError`` when the denylist file could not be read or written, so the
+    record is in memory only and the caller must not report the logout as stored.
 
     Validates the token (signature + session_exp + gen) first — deny-by-default,
     so attacker-controlled junk is never written into the persisted store. Then
@@ -1261,8 +1266,8 @@ def revoke_access_cookie(token: str) -> bool:
     if session_exp <= time.time():
         return False
     if not _get_revoked_store().revoke(nonce, session_exp):
-        # Held in memory only: a restart before the file reads again would forget it.
-        raise OSError("revoked-nonce store could not be read; the logout was not stored")
+        # Held in memory only: a restart before the file is stored would forget it.
+        raise OSError("revoked-nonce store could not be read or written; the logout was not stored")
     return True
 
 
@@ -1284,9 +1289,27 @@ def token_family(data: object) -> str:
     return family if isinstance(family, str) else ""
 
 
-def credential_family_revoked(family: str) -> bool:
-    """Whether the owner ended the credential family *family*."""
-    return bool(family) and _get_revoked_store().is_revoked(_FAMILY_KEY_PREFIX + family)
+#: Margin on a family record's lifetime past ``MAX_REFRESH_TTL_SECS``. A rotation
+#: checks the family in memory just before it mints, with no await between, so a
+#: chain token minted after the check predates the record by no more than the instant
+#: between this module stamping the record's expiry and storing it; an hour covers it.
+_FAMILY_RECORD_MARGIN_SECS = 3600
+
+
+def credential_family_refusal(family: str) -> str:
+    """Why a credential of *family* is refused, or ``""`` when nothing ends it.
+
+    Fails closed while the denylist file cannot be read (``readable`` retries the read),
+    so a refresh chain the owner ended cannot rotate on an empty reading of it.
+    """
+    if not family:
+        return ""
+    store = _get_revoked_store()
+    if not store.readable():
+        return "session revocation state unavailable"
+    if store.is_revoked(_FAMILY_KEY_PREFIX + family):
+        return "session revoked"
+    return ""
 
 
 def revoke_credential_family(token: str) -> bool:
@@ -1294,10 +1317,12 @@ def revoke_credential_family(token: str) -> bool:
 
     Only the signature is checked: the link's own click window and session may have
     run out while the sessions it minted live on, and those are what this ends. The
-    record outlives everything the family can still hold, since a revoked chain cannot
-    rotate: its newest refresh token lapses within ``MAX_REFRESH_TTL_SECS``.
-    Returns False for a token that is not a signed dashboard credential. Raises
-    ``OSError`` when the denylist could not be stored, like :func:`revoke_access_cookie`.
+    record outlives everything the family can still hold: a chain token the family
+    mints after the record is refused, and one minted just before it lapses within
+    ``MAX_REFRESH_TTL_SECS``, inside the record's lifetime by
+    ``_FAMILY_RECORD_MARGIN_SECS``. Returns False for a token that is not a signed
+    dashboard credential. Raises ``OSError`` when the denylist could not be stored,
+    like :func:`revoke_access_cookie`.
     """
     from kiro_crew.dashboard.refresh_tokens import MAX_REFRESH_TTL_SECS
 
@@ -1320,8 +1345,11 @@ def revoke_credential_family(token: str) -> bool:
     if not family:
         return False
     key = _FAMILY_KEY_PREFIX + family
-    if not _get_revoked_store().revoke(key, time.time() + MAX_REFRESH_TTL_SECS):
-        raise OSError("revoked-nonce store could not be read; the revocation was not stored")
+    record_exp = time.time() + MAX_REFRESH_TTL_SECS + _FAMILY_RECORD_MARGIN_SECS
+    if not _get_revoked_store().revoke(key, record_exp):
+        raise OSError(
+            "revoked-nonce store could not be read or written; the revocation was not stored"
+        )
     _sel_fn().log_api_access(
         caller="system",
         operation="dashboard_sessions_revoked",

@@ -41,8 +41,10 @@ from kiro_crew.dashboard.refresh_tokens import (
 )
 from kiro_crew.dashboard.token_auth import (
     MAX_SESSION_TTL_SECS,
+    RevokedNonceStore,
     _b64url_decode,
     generate_token,
+    revoke_access_cookie,
     token_auth_middleware,
     validate_token,
 )
@@ -58,13 +60,27 @@ def revoke_credential_family(token: str) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def refresh_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RefreshStateManager:
+def refresh_state(tmp_path: Path, _floor_monkeypatch: pytest.MonkeyPatch) -> RefreshStateManager:
     """A refresh store of this test's own, and a clean refresh rate limiter."""
     mgr = RefreshStateManager(state_path=tmp_path / "refresh_chains.json")
-    monkeypatch.setattr(rt, "_state_singleton", mgr)
-    monkeypatch.setattr(h, "_refresh_rate_buckets", {})
-    monkeypatch.setattr(h, "_refresh_rate_last_sweep", float("-inf"))
+    _floor_monkeypatch.setattr(rt, "_state_singleton", mgr)
+    _floor_monkeypatch.setattr(h, "_refresh_rate_buckets", {})
+    _floor_monkeypatch.setattr(h, "_refresh_rate_last_sweep", float("-inf"))
     return mgr
+
+
+def _lend(carried: dict, ttl_seconds: int) -> str:
+    """The child link a session lends a phone, as the mobile-link mint builds it."""
+    return generate_token("owner", ttl_seconds=ttl_seconds, extra=carried)
+
+
+def _use_revoked_store(monkeypatch: pytest.MonkeyPatch, path: Path) -> RevokedNonceStore:
+    """Point the revoked-nonce singleton at a store backed by *path*."""
+    import kiro_crew.dashboard.token_auth as _ta
+
+    store = RevokedNonceStore(state_path=path)
+    monkeypatch.setattr(_ta, "_revoked_store_singleton", store)
+    return store
 
 
 def _claims(token: str) -> dict:
@@ -91,6 +107,13 @@ async def _exchange(link: str, remote: str = "10.0.0.7") -> tuple[str, str]:
 
 async def _rotate(refresh_token: str) -> tuple[str, str]:
     """POST ``/api/auth/refresh`` with *refresh_token*; return the rotated pair."""
+    resp = await _refresh(refresh_token)
+    assert resp.status == 200, resp.text
+    return resp.cookies[f"mc_token_{PORT}"].value, resp.cookies[refresh_cookie_name(PORT)].value
+
+
+async def _refresh(refresh_token: str) -> web.Response:
+    """POST ``/api/auth/refresh`` with *refresh_token*; return the handler's response."""
     app = web.Application()
     app["port"] = int(PORT)
     app["allowed_origins"] = {f"http://localhost:{PORT}"}
@@ -109,8 +132,8 @@ async def _rotate(refresh_token: str) -> tuple[str, str]:
         transport=transport,
     )
     resp = await h.api_auth_refresh(request)
-    assert resp.status == 200, resp.text
-    return resp.cookies[f"mc_token_{PORT}"].value, resp.cookies[refresh_cookie_name(PORT)].value
+    assert isinstance(resp, web.Response)
+    return resp
 
 
 # -- an app credential is never renewed into a plain session --------------------------
@@ -121,7 +144,7 @@ async def test_an_app_token_exchange_gets_a_session_but_no_refresh_chain(monkeyp
     import kiro_crew.dashboard.token_auth as _ta
 
     monkeypatch.setattr(_ta, "_app_api_allowlist", lambda name: ())
-    token = generate_token("file-explorer", ttl_seconds=300, app="file-explorer")
+    token = generate_token("file-explorer", app="file-explorer")
     resp = await token_auth_middleware()(
         _make_request(path="/apps/file-explorer/api/list", query={"token": token}), _ok_handler
     )
@@ -138,7 +161,7 @@ async def test_an_app_exchange_leaves_a_refresh_cookie_it_did_not_mint_alone(
     import kiro_crew.dashboard.token_auth as _ta
 
     monkeypatch.setattr(_ta, "_app_api_allowlist", lambda name: ())
-    token = generate_token("file-explorer", ttl_seconds=300, app="file-explorer")
+    token = generate_token("file-explorer", app="file-explorer")
     resp = await token_auth_middleware()(
         _make_request(
             path="/apps/file-explorer/api/list",
@@ -174,7 +197,7 @@ async def test_a_rotation_carries_every_bound_onto_both_halves() -> None:
 
 @pytest.mark.asyncio
 async def test_the_exchange_stamps_the_link_family_on_the_session_and_its_chain() -> None:
-    link = generate_token("owner", ttl_seconds=3600)
+    link = generate_token("owner")
     access, refresh = await _exchange(link)
     nonce = _claims(link)["nonce"]
     assert _claims(access)["family"] == nonce
@@ -183,10 +206,10 @@ async def test_the_exchange_stamps_the_link_family_on_the_session_and_its_chain(
 
 @pytest.mark.asyncio
 async def test_revoking_a_link_ends_it_its_sessions_and_their_refresh_chains() -> None:
-    link = generate_token("owner", ttl_seconds=3600)
+    link = generate_token("owner")
     access, refresh = await _exchange(link)
     rotated_access, rotated_refresh = await _rotate(refresh)
-    other_access, other_refresh = await _exchange(generate_token("owner", ttl_seconds=3600))
+    other_access, other_refresh = await _exchange(generate_token("owner"))
 
     assert revoke_credential_family(link) is True
 
@@ -201,10 +224,10 @@ async def test_revoking_a_link_ends_it_its_sessions_and_their_refresh_chains() -
 
 @pytest.mark.asyncio
 async def test_a_child_link_a_session_lends_joins_its_family() -> None:
-    link = generate_token("owner", ttl_seconds=3600)
+    link = generate_token("owner")
     access, _refresh = await _exchange(link)
     carried, ttl = _caller_bounds(SimpleNamespace(get={"auth_token": access}.get))
-    child = generate_token("owner", ttl_seconds=ttl, extra=carried)
+    child = _lend(carried, ttl)
     assert validate_token(child)[0] is True
 
     revoke_credential_family(link)
@@ -213,10 +236,61 @@ async def test_a_child_link_a_session_lends_joins_its_family() -> None:
 
 
 def test_a_forged_or_foreign_token_revokes_nothing() -> None:
-    link = generate_token("owner", ttl_seconds=3600)
+    link = generate_token("owner")
     assert revoke_credential_family(link + "x") is False
     assert revoke_credential_family("not-a-token") is False
     assert validate_token(link)[0] is True
+
+
+def _unwritable_store_path(tmp_path: Path) -> Path:
+    """A store path whose parent is a regular file: reads find nothing, writes fail."""
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    return blocker / "token_revoked_nonces.json"
+
+
+def test_a_revocation_the_store_cannot_write_is_not_reported_done(tmp_path, monkeypatch) -> None:
+    _use_revoked_store(monkeypatch, _unwritable_store_path(tmp_path))
+    with pytest.raises(OSError):
+        revoke_credential_family(generate_token("owner"))
+
+
+def test_a_per_session_logout_the_store_cannot_write_is_not_reported_done(
+    tmp_path, monkeypatch
+) -> None:
+    """Same store, same failure: the single-cookie logout says so too."""
+    session = generate_token("owner", session=True, register_nonce=False)
+    _use_revoked_store(monkeypatch, _unwritable_store_path(tmp_path))
+    with pytest.raises(OSError):
+        revoke_access_cookie(session)
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_denylist_refuses_a_family_chain(tmp_path, monkeypatch) -> None:
+    """A store file that exists but cannot be read must not read as "nothing revoked"."""
+    _access, refresh = await _exchange(generate_token("owner"))
+    unreadable = tmp_path / "unreadable-store"
+    unreadable.mkdir()
+    _use_revoked_store(monkeypatch, unreadable)
+    assert validate_refresh_token(refresh)[2] == "session revocation state unavailable"
+
+
+@pytest.mark.asyncio
+async def test_a_revocation_during_a_rotation_mints_no_pair(monkeypatch) -> None:
+    """The owner revokes after the chain validated and before the pair is minted."""
+    link = generate_token("owner")
+    _access, refresh = await _exchange(link)
+    real_validate = h.validate_refresh_token
+
+    def _validate_then_revoke(token: str):
+        result = real_validate(token)
+        revoke_credential_family(link)
+        return result
+
+    monkeypatch.setattr(h, "validate_refresh_token", _validate_then_revoke)
+    resp = await _refresh(refresh)
+    assert resp.status == 401
+    assert refresh_cookie_name(PORT) not in resp.cookies
 
 
 @pytest.mark.asyncio
@@ -224,9 +298,9 @@ async def test_logout_with_a_link_ends_that_family_only(monkeypatch, fake_sel) -
     monkeypatch.setattr("kiro_crew.dashboard.handlers.is_loopback", lambda _r: True)
     revoke_all = AsyncMock()
     monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
-    link = generate_token("owner", ttl_seconds=3600)
+    link = generate_token("owner")
     access, _refresh = await _exchange(link)
-    other_access, _ = await _exchange(generate_token("owner", ttl_seconds=3600))
+    other_access, _ = await _exchange(generate_token("owner"))
 
     request = _req(app={"local_secret": "right"}, headers={"X-Local-Secret": "right"})
     request.can_read_body = True

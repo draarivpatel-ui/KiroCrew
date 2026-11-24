@@ -308,9 +308,17 @@ it, and `_caller_bounds` copies it onto a child link a session lends a phone
 <url or token>` posts `{"link": ...}` to `/api/logout` (loopback or the
 same-user socket, plus `X-Local-Secret`, like the plain logout), and
 `revoke_credential_family` records `family:<id>` in `RevokedNonceStore` until
-`MAX_REFRESH_TTL_SECS` from now. `validate_token` refuses a link or session of
+`MAX_REFRESH_TTL_SECS` plus an hour from now. `validate_token` refuses a link or session of
 that family on both paths, and `validate_refresh_token` refuses its chains,
-with reason `session revoked`; every other session stays signed in. The link
+with reason `session revoked`; every other session stays signed in. While the
+denylist file cannot be read, every family-bearing credential is refused
+instead (`session revocation state unavailable`), refresh rotation included.
+The rotation and the exchange check the family again just before they mint a
+refresh token, with no await in between, so a chain token minted while the
+owner revokes cannot outlive the record. A revocation the store could not
+write is reported as not done, the same as a per-session logout
+(`RevokedNonceStore.revoke` answers False on a failed write as well as an
+unreadable file). The link
 needs only a valid signature, so an expired link still ends the sessions it
 opened. An unsigned value answers `400 invalid_link`; a record that could not
 be stored answers `500 revocation_persist_failed`. A session minted before the

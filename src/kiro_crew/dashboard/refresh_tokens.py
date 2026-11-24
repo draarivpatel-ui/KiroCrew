@@ -1131,10 +1131,11 @@ def validate_refresh_token(token: str) -> tuple[bool, str, str, str, str, float]
     if isinstance(family, str) and family:
         # Deferred: the access-token module owns the family denylist and is the heavier
         # import, and this module must stay importable without it.
-        from kiro_crew.dashboard.token_auth_tokens import credential_family_revoked
+        from kiro_crew.dashboard.token_auth_tokens import credential_family_refusal
 
-        if credential_family_revoked(family):
-            return False, user_id, "session revoked", chain_id, jti, session_exp
+        family_refusal = credential_family_refusal(family)
+        if family_refusal:
+            return False, user_id, family_refusal, chain_id, jti, session_exp
     return True, user_id, "", chain_id, jti, session_exp
 
 

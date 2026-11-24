@@ -50,6 +50,7 @@ from kiro_crew.dashboard.token_auth import (
     _cookie_port_from_host,
     bind_token_ip,
     bind_token_peer,
+    credential_family_refusal,
     extract_numeric_claim,
     generate_token,
     revoke_access_cookie,
@@ -708,6 +709,13 @@ async def api_auth_refresh(request: web.Request) -> web.Response:
     # that link still reaches every session this rotation mints.
     carried_family = refresh_token_family(refresh_token)
     if carried_family:
+        # Checked again here, after the peer-resolution await above: the owner may have
+        # ended the family since validation, and nothing between this check and the mint
+        # below awaits, so no pair this rotation mints can outlive the family record.
+        family_refusal = credential_family_refusal(carried_family)
+        if family_refusal:
+            _audit(user_id, "refresh_token_use", "invalid", family_refusal)
+            return web.json_response({"error": "invalid_refresh"}, status=401)
         _carried_claims["family"] = carried_family
     # The embedding parent's port, for the CSP frame-ancestors of a framed remote
     # pane. Dropped here, the pane went blank on its first load after a refresh.
