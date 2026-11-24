@@ -14,15 +14,22 @@ chose, which can recur:
   the ``mid`` of the permission row the slot registered it with.
 
 :class:`ApprovalIndex` gives each such request one ``apr_`` id, the first time an Owner
-route sees it, and keeps it in memory for the life of the gateway process. An answer
-goes to the request the id was given to, through the resolvers the dashboard uses,
-and never to a later request under the same caller id. Nothing in this index is
-written to disk. After a restart an old ``apr_`` id is unknown and returns 404.
+route sees it. An answer goes to the request the id was given to, through the
+resolvers the dashboard uses, and never to a later request under the same caller id.
+
+The id, its state, its times and its session are also kept on disk
+(:mod:`crew_api_approval_records`), written before a route answers with them. The tool
+name, reason and arguments are not. A gateway that starts finds the ids of the process
+before it: one that was still pending reads ``expired`` with reason ``gateway_restart``,
+because the request that waited ended with that process, and it can never be answered.
+When a later request is raised in the same session, the old record's ``superseded_by``
+names the new id. That is a pointer for a reader; no answer travels along it.
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import secrets
@@ -33,6 +40,7 @@ from typing import Any
 
 from aiohttp import web
 
+from kiro_crew.dashboard import crew_api_approval_records as record_file
 from kiro_crew.dashboard.crew_api_grant_requests import _host_owner_refusal
 
 logger = logging.getLogger(__name__)
@@ -51,6 +59,9 @@ LIMIT_DEFAULT = 20
 LIMIT_MAX = 100
 _STATES = ("pending", "allowed", "denied", "expired")
 _BODY_MAX = 1024
+#: Why a record reads ``expired`` when the process that held its request ended.
+RESTARTED = "gateway_restart"
+_UNAVAILABLE = (503, "instance_unavailable", "the approval record is unavailable")
 
 #: Where a request lives: ``(origin, slot key, instance)``.
 Target = tuple[str, str, str]
@@ -159,13 +170,121 @@ def _ending(future: Any) -> tuple[str, str | None]:
 
 
 class ApprovalIndex:
-    """The approvals seen by Owner routes during this gateway process. Event-loop only."""
+    """The approvals Owner routes have seen: this gateway process's, and the rows an
+    earlier process stored. Event-loop only."""
 
-    def __init__(self, clock: Callable[[], float] = time.time):
+    def __init__(
+        self,
+        clock: Callable[[], float] = time.time,
+        closing: Callable[[], bool] = lambda: False,
+    ):
         self._clock = clock
+        #: Whether the gateway is closing its sessions. A request cut by that is left
+        #: pending, so the next process reads it as ended by the restart.
+        self._closing = closing
+        #: The writes started when a request ended, held until they finish.
+        self._writes: set[asyncio.Task[None]] = set()
         self._records: dict[str, dict[str, Any]] = {}
         #: The futures of the requests waiting in this process, read when one ends.
         self._watched: dict[Target, Any] = {}
+        #: Whether the rows of earlier processes were read, and the rows last written.
+        self._loaded = False
+        self._saved: list[dict[str, Any]] | None = None
+        self._file_lock = asyncio.Lock()
+
+    def adopt(self, rows: list[dict[str, Any]]) -> None:
+        """Take the rows an earlier process stored. One still pending ended with it."""
+        now = int(self._clock())
+        for row in rows:
+            record = {
+                **row,
+                "namespace": NAMESPACE,
+                # No request of this process: nothing waiting can match it.
+                "origin": "",
+                "instance": "",
+                "request_id": "",
+                "tool": "",
+                "reason": "",
+                "arguments": "",
+                "client_id": None,
+                "decided_by": None,
+            }
+            if record["state"] == "pending":
+                record.update(state="expired", expired_reason=RESTARTED, decided_at=now)
+            self._records.setdefault(record["id"], record)
+        self._loaded = True
+
+    async def load(self) -> None:
+        """Read the earlier rows once.
+
+        A file that cannot be read or believed is moved aside, never deleted, and the
+        index starts empty: the requests waiting now stay answerable, and an id from
+        before reads as unknown. An id is 128 random bits and owes nothing to the file,
+        so an empty start cannot give an earlier id out again. Raises only when the
+        file can be neither read nor moved.
+        """
+        async with self._file_lock:
+            if not self._loaded:
+                self.adopt(await asyncio.to_thread(self._read_or_set_aside))
+
+    def _read_or_set_aside(self) -> list[dict[str, Any]]:
+        path = record_file.record_path()
+        try:
+            return record_file.load(path)
+        except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep
+            aside = record_file.set_aside(path, self._clock())
+        logger.warning("Owner approval record could not be read; it was moved to %s", aside)
+        return []
+
+    async def store(self) -> None:
+        """Write the rows if they changed since the last write. Raises when it cannot."""
+        async with self._file_lock:
+            rows = [{k: r[k] for k in record_file.FIELDS} for r in self._records.values()]
+            if rows != self._saved:
+                await asyncio.to_thread(lambda: record_file.save(record_file.record_path(), rows))
+                self._saved = rows
+
+    def _cut_by_closing(self, state: str) -> bool:
+        """Whether an unanswered ending is the gateway closing, not a timeout."""
+        return state == "expired" and self._closing()
+
+    def _ended(self, approval_id: str, future: Any) -> None:
+        """Record how the request under *approval_id* ended, whoever answered it.
+
+        A done callback of the request's own future: it reads the ending and changes
+        nothing about it. Any failure here is logged and the ending stands.
+        """
+        try:
+            record = self._records.get(approval_id)
+            if record is None or record["state"] != "pending":
+                return
+            state, reason = _ending(future)
+            if self._cut_by_closing(state):
+                return
+            record.update(state=state, expired_reason=reason, decided_at=int(self._clock()))
+            task = asyncio.get_running_loop().create_task(self._store_ending(approval_id))
+            self._writes.add(task)
+            task.add_done_callback(self._writes.discard)
+        except Exception:
+            logger.warning("Owner approval record %s missed its ending", approval_id)
+
+    async def finish_writes(self) -> None:
+        """Wait for the writes that endings started, then for the rows as they are now.
+
+        Endings log their own failures. The second step is for an answer a route
+        already delivered whose own write has not finished: ``store`` waits for that
+        write under the file lock, or makes it. It raises when it cannot.
+        """
+        if self._writes:
+            await asyncio.gather(*self._writes, return_exceptions=True)
+        if self._loaded:
+            await self.store()
+
+    async def _store_ending(self, approval_id: str) -> None:
+        try:
+            await self.store()
+        except Exception:
+            logger.warning("Owner approval record %s was not written at its ending", approval_id)
 
     def observe(self, live: list[LiveApproval]) -> dict[Target, tuple[str, str | None]]:
         """Watch *live* and return how each watched request that left it ended.
@@ -191,11 +310,22 @@ class ApprovalIndex:
             if record["state"] != "pending" or target in waiting:
                 continue
             state, reason = ended.get(target, ("expired", "timeout"))
+            if self._cut_by_closing(state):
+                continue
             record.update(state=state, expired_reason=reason, decided_at=now)
         for target, item in waiting.items():
             if target in known:
                 continue
             approval_id = "apr_" + secrets.token_hex(16)
+            # The oldest record the restart closed in this session, not yet pointed on.
+            for old in records.values() if target[1] else ():
+                if (
+                    old["slot"] == target[1]
+                    and old["expired_reason"] == RESTARTED
+                    and old["superseded_by"] is None
+                ):
+                    old["superseded_by"] = approval_id
+                    break
             records[approval_id] = {
                 "id": approval_id,
                 "namespace": NAMESPACE,
@@ -212,7 +342,10 @@ class ApprovalIndex:
                 "decided_at": None,
                 "expired_reason": None,
                 "decided_by": None,
+                "superseded_by": None,
             }
+            # The one place a request's ending is watched, whichever surface answers it.
+            item.future.add_done_callback(functools.partial(self._ended, approval_id))
         done = [key for key, record in records.items() if record["state"] != "pending"]
         for key in done[: max(0, len(records) - MAX_RECORDS)]:
             del records[key]
@@ -233,8 +366,34 @@ def gateway_approval_index(state: Any) -> ApprovalIndex:
     """The gateway's own index, created on the event loop, one per *state*."""
     index = state.__dict__.get("_crew_api_approval_index")
     if index is None:
-        index = state.__dict__["_crew_api_approval_index"] = ApprovalIndex()
+
+        def closing() -> bool:
+            # The final drain of ``close_all``, not an update's pause, which can resume.
+            return getattr(getattr(state, "sessions", None), "final_drain_started", False) is True
+
+        index = state.__dict__["_crew_api_approval_index"] = ApprovalIndex(closing=closing)
     return index
+
+
+#: The longest a planned restart waits for approval records still being written: the
+#: bound ``restart_resume.record_running_slots`` gives its own record write.
+RESTART_WRITE_WAIT_SECS = 5.0
+
+
+async def finish_writes_before_restart(state: Any) -> None:
+    """Let the records of endings and answers already made reach the file before the
+    process ends.
+
+    Called by a planned restart before it cuts the turns. Bounded, and it never
+    raises: a restart goes on without the write, and says so.
+    """
+    index = getattr(state, "__dict__", {}).get("_crew_api_approval_index")
+    if index is None:
+        return
+    try:
+        await asyncio.wait_for(index.finish_writes(), RESTART_WRITE_WAIT_SECS)
+    except Exception:
+        logger.warning("Owner approval records were not all written before the restart")
 
 
 def _approval(record: dict[str, Any]) -> dict[str, Any]:
@@ -254,6 +413,7 @@ def _approval(record: dict[str, Any]) -> dict[str, Any]:
         "decided_at": record["decided_at"],
         "expired_reason": record["expired_reason"],
         "decided_by": record["decided_by"],
+        "superseded_by": record["superseded_by"],
     }
 
 
@@ -266,6 +426,17 @@ def _records(state: Any) -> tuple[ApprovalIndex, dict[str, dict[str, Any]]]:
     index = gateway_approval_index(state)
     live = live_approvals(state)
     return index, index.sync(live, index.observe(live))
+
+
+async def _file_step(step: Callable[[], Any], what: str) -> bool:
+    """Run one read or write of the record file; ``False`` when it failed."""
+    try:
+        await step()
+    except Exception:
+        # The file's text is not logged: only that the step failed.
+        logger.warning("Owner approval record %s failed", what)
+        return False
+    return True
 
 
 async def list_approvals(request: web.Request) -> web.Response:
@@ -281,7 +452,11 @@ async def list_approvals(request: web.Request) -> web.Response:
         raw_limit.isascii() and raw_limit.isdigit() and 1 <= int(raw_limit) <= LIMIT_MAX
     ):
         return _error(400, "invalid_request", f"limit must be 1 to {LIMIT_MAX}")
+    index = gateway_approval_index(request.app["state"])
+    if not await _file_step(index.load, "read"):
+        return _error(*_UNAVAILABLE)
     _, records = _records(request.app["state"])
+    # The answer is built before the write yields the loop, and sent only after it.
     # The record is in the order the ids were given, which is oldest first.
     rows = [
         r
@@ -297,6 +472,8 @@ async def list_approvals(request: web.Request) -> web.Response:
         rows = rows[ids.index(query["after"]) + 1 :]
     limit = int(raw_limit)
     data = [_approval(r) for r in rows[:limit]]
+    if not await _file_step(index.store, "write"):
+        return _error(*_UNAVAILABLE)
     return web.json_response(
         {
             "object": "list",
@@ -312,11 +489,17 @@ async def read_approval(request: web.Request) -> web.Response:
     """One approval by its ``apr_`` id, in whatever state it is."""
     if (denied := await _host_owner_refusal(request, "crew_api.approvals.read")) is not None:
         return denied
+    index = gateway_approval_index(request.app["state"])
+    if not await _file_step(index.load, "read"):
+        return _error(*_UNAVAILABLE)
     _, records = _records(request.app["state"])
     record = records.get(request.match_info["approval_id"])
-    if record is None:
+    body = _approval(record) if record is not None else None
+    if not await _file_step(index.store, "write"):
+        return _error(*_UNAVAILABLE)
+    if body is None:
         return _error(404, "not_found", "no such approval")
-    return web.json_response(_approval(record))
+    return web.json_response(body)
 
 
 def _answer(state: Any, request: web.Request, record: dict[str, Any], allow: bool) -> bool:
@@ -379,6 +562,8 @@ async def decide_approval(request: web.Request) -> web.Response:
     allow = body["decision"] == "allow"
     state = request.app["state"]
     approval_id = request.match_info["approval_id"]
+    if not await _file_step(gateway_approval_index(state).load, "read"):
+        return _error(*_UNAVAILABLE)
     index, records = _records(state)
     record = records.get(approval_id)
     if record is None:
@@ -414,6 +599,8 @@ async def decide_approval(request: web.Request) -> web.Response:
     if refusal is None:
         record = index.settle(approval_id, outcome, principal)
     response = _error(*refusal) if refusal else web.json_response(_approval(record))
+    # The answer already reached the request, so a failed write changes no response.
+    await _file_step(index.store, f"write for {record['id']}")
 
     def audit() -> None:
         from kiro_crew.sel import sel
