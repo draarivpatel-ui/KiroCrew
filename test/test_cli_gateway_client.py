@@ -73,7 +73,7 @@ class TestLogout:
         from kiro_crew.cli_server import _logout
 
         mock_resp = MagicMock()
-        mock_resp.read.return_value = b'{"ok": true}'
+        mock_resp.read.return_value = b'{"ok": true, "scope": "link"}'
         mock_resp.__enter__ = MagicMock(return_value=mock_resp)
         mock_resp.__exit__ = MagicMock(return_value=False)
 
@@ -82,6 +82,35 @@ class TestLogout:
             _logout(5476, link)
         assert json.loads(opener.call_args.args[0].data) == {"link": link}
         assert capsys.readouterr().out == "✅ That link and every session it opened are revoked.\n"
+
+    def test_an_older_gateway_that_revoked_everything_is_not_reported_as_one_link(
+        self, monkeypatch, capsys
+    ):
+        """A bare ``{"ok": true}`` to ``--link`` means a pre-``--link`` gateway ended every session.
+
+        Such a gateway ignores the body, so the CLI must say what really happened
+        and exit non-zero instead of claiming only that link ended.
+        """
+        monkeypatch.setattr(
+            "kiro_crew.cli_server.read_local_secret", lambda _port, **_kw: "test-secret"
+        )
+
+        from kiro_crew.cli_server import _logout
+
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = b'{"ok": true}'
+        mock_resp.__enter__ = MagicMock(return_value=mock_resp)
+        mock_resp.__exit__ = MagicMock(return_value=False)
+
+        with patch("kiro_crew.cli_server.loopback_urlopen", return_value=mock_resp):
+            with pytest.raises(SystemExit) as exited:
+                _logout(5476, "http://127.0.0.1:5476?token=abc.def")
+        assert exited.value.code == 1
+        out, err = capsys.readouterr()
+        assert out == ""
+        assert "predates `kirocrew logout --link`" in err
+        assert "revoked EVERY dashboard session" in err
+        assert "Restart the gateway" in err
 
     def test_plain_logout_sends_a_body_with_no_link_key(self, monkeypatch, capsys):
         """No ``--link`` is its own ask: the body names no link, so all sessions end."""
@@ -157,11 +186,12 @@ class TestLogout:
         assert capsys.readouterr().err == "❌ Failed to revoke sessions: HTTP 403\n"
 
     @staticmethod
-    async def _logout_against_the_real_route(monkeypatch, *, server_secret, cli_secret):
+    async def _logout_against_the_real_route(monkeypatch, *, server_secret, cli_secret, link=None):
         """Serve the real ``api_logout`` on loopback and run ``kirocrew logout`` at it.
 
         ``_logout`` blocks, so it runs on a worker thread while this loop serves
-        the request; its ``SystemExit`` comes back through the await.
+        the request; its ``SystemExit`` comes back through the await. Returns the
+        exit code, or ``None`` when ``_logout`` returned without exiting.
         """
         from aiohttp import web
         from aiohttp.test_utils import TestServer
@@ -177,9 +207,33 @@ class TestLogout:
         app["local_secret"] = server_secret
         app.router.add_post("/api/logout", core.api_logout)
         async with TestServer(app, host="127.0.0.1") as server:
-            with pytest.raises(SystemExit) as exited:
-                await asyncio.to_thread(_logout, int(server.port))
-        return exited.value.code
+            try:
+                await asyncio.to_thread(_logout, int(server.port), link)
+            except SystemExit as exited:
+                return exited.code
+        return None
+
+    @pytest.mark.asyncio
+    async def test_logout_link_against_the_real_route_names_only_that_link(
+        self, monkeypatch, capsys
+    ):
+        """The route answers ``scope: link``, so the CLI prints the one-link success line."""
+        revoke_all = AsyncMock()
+        revoke_family = MagicMock(return_value=True)
+        monkeypatch.setattr("kiro_crew.dashboard.token_auth.revoke_all_sessions_async", revoke_all)
+        monkeypatch.setattr(
+            "kiro_crew.dashboard.token_auth_tokens.revoke_token_family", revoke_family
+        )
+        code = await self._logout_against_the_real_route(
+            monkeypatch,
+            server_secret="the-secret",
+            cli_secret="the-secret",
+            link="http://127.0.0.1:5476/?token=abc.def",
+        )
+        assert code is None
+        assert capsys.readouterr().out == "✅ That link and every session it opened are revoked.\n"
+        revoke_family.assert_called_once_with("abc.def")
+        revoke_all.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_an_unpersisted_revocation_says_the_logout_did_not_happen(

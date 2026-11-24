@@ -423,6 +423,17 @@ def _logout(port: int, link: str | None = None) -> None:
             req, port, timeout=5, operation="gateway_logout"
         ) as resp:
             data = json.loads(resp.read())
+            if data.get("ok") and link is not None and data.get("scope") != "link":
+                # A gateway older than ``--link`` ignores the body and revokes
+                # every session, so the one-link ask did not happen as asked.
+                print(
+                    "⚠️  The running gateway predates `kirocrew logout --link`, so it "
+                    "revoked EVERY dashboard session instead of just that link: every "
+                    "browser must sign in again. Restart the gateway "
+                    "(`kirocrew restart`) to get per-link revocation.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
             if data.get("ok"):
                 print(
                     "✅ That link and every session it opened are revoked."

@@ -1178,7 +1178,10 @@ async def _logout_link(request: web.Request, link: str) -> web.Response:
         source="cli",
         resources="link-family-revoked",
     )
-    return web.json_response({"ok": True})
+    # ``scope`` is how the CLI tells this answer from an older gateway's: one that
+    # predates ``--link`` ignores the body, revokes every session and answers a
+    # bare ``{"ok": true}``.
+    return web.json_response({"ok": True, "scope": "link"})
 
 
 async def api_shutdown(request: web.Request) -> web.Response:

@@ -373,7 +373,7 @@ async def test_logout_with_a_link_ends_that_family_only(monkeypatch, fake_sel) -
     request.json = _body
     resp = await core_mod.api_logout(request)
 
-    assert (resp.status, json.loads(resp.body)) == (200, {"ok": True})
+    assert (resp.status, json.loads(resp.body)) == (200, {"ok": True, "scope": "link"})
     revoke_all.assert_not_called()
     assert validate_token(access, use_session_exp=True)[0] is False
     assert validate_token(other_access, use_session_exp=True)[0] is True
